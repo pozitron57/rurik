@@ -280,6 +280,21 @@ body {
   stroke-width: 2;
   filter: drop-shadow(0 0 4px rgba(var(--flash-rgb), 0.55));
 }
+#wires .fold-pulse {
+  stroke: var(--flash);
+  stroke-linecap: round;
+  animation: fold-pulse 1.2s ease-out both;
+}
+.fold-ghost { pointer-events: none; transform-origin: 0 0; z-index: 40; }
+@keyframes fold-pulse {
+  from { stroke-width: 12px; opacity: .8; }
+  40% { stroke-width: 30px; opacity: .6; }
+  to { stroke-width: 48px; opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #wires .fold-pulse { stroke-width: 24px; animation-name: fold-fade; }
+  @keyframes fold-fade { from { opacity: .7; } to { opacity: 0; } }
+}
 .node.flash .dot {
   transition-duration: 120ms;
   transform: scale(1.9);
@@ -331,6 +346,21 @@ body {
 
 #toolbar { position: absolute; top: 44px; left: 18px; display: flex; align-items: center; gap: 2px; padding: 4px; }
 .bar-scroll { display: contents; }
+#tree-menu { display: contents; }
+#menu-toggle {
+  position: absolute; left: 0; top: 0; bottom: 0; display: inline-flex;
+  align-items: center; gap: 7px; padding: 0 13px; pointer-events: auto;
+  font: 500 11px var(--mono); color: var(--panel-text); background: var(--bg);
+  border: 0; border-right: 1px solid var(--line); cursor: pointer;
+}
+#menu-toggle svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+#menu-toggle:hover, #menu-toggle[aria-expanded="true"] { color: var(--ink); background: var(--panel-solid); }
+#menu-toggle:focus-visible { outline-offset: -3px; }
+.name-control { display: inline-flex; align-items: center; gap: 8px; padding: 5px 8px; font: 11px var(--mono); color: var(--panel-text); }
+.name-control select, #zoom {
+  font: inherit; color: var(--ink); background: var(--panel-solid); border: 1px solid var(--line);
+  padding: 3px 5px; border-radius: 4px; cursor: pointer;
+}
 
 #btn-theme { display: inline-flex; align-items: center; gap: 5px; }
 /* The button names the theme it switches to, which is also what the icon on a
@@ -370,8 +400,9 @@ a.btn { display: inline-block; line-height: normal; }
   font: inherit; font-size: 15px; line-height: 1;
   width: 27px; height: 27px; border-radius: 6px; cursor: pointer;
 }
-.zbtn:hover { background: var(--btn-hover); }
-#zoom { font-family: var(--mono); font-size: 10.5px; color: var(--zoom-text); min-width: 42px; text-align: center; }
+.zbtn:enabled:hover { background: var(--btn-hover); }
+.zbtn:disabled { opacity: .45; cursor: default; }
+#zoom { font: 11px var(--mono); height: 27px; width: 9ch; }
 
 #hint {
   position: absolute; top: 44px; right: 18px;
@@ -444,29 +475,57 @@ a.btn { display: inline-block; line-height: normal; }
   border-radius: 7px; padding: 8px 11px;
   box-shadow: var(--tip-shadow);
   transition: opacity 90ms linear;
+  width: max-content; max-width: min(350px, calc(100% - 16px)); box-sizing: border-box;
+  overflow-wrap: anywhere;
 }
-#tip-name { font-size: 12.5px; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; }
+#tip-name { font-size: 13px; font-weight: 600; letter-spacing: -0.01em; }
+#tip-years { margin-top: 4px; font-size: 12px; line-height: 1.4; }
 #tip-meta {
   font-family: var(--mono); font-size: 10px; color: var(--tip-meta);
-  margin-top: 3px; white-space: nowrap; letter-spacing: 0.02em;
+  margin-top: 5px; letter-spacing: 0.02em;
 }
+#tip-note:not(:empty), #tip-relative:not(:empty) { max-width: min(320px, 80vw); margin-top: 5px; font-size: 12px; line-height: 1.4; }
+#tip[aria-hidden="true"] { visibility: hidden; }
+#tip[aria-hidden="false"] { pointer-events: auto; }
+#tip-sources:not(:empty) { display: flex; flex-wrap: wrap; gap: 3px 10px; margin-top: 4px; }
+#tip-sources a { color: var(--tip-ink); font-size: 11px; text-underline-offset: 2px; }
 
 /* ---- narrow screens ---------------------------------------------------- */
 /* The hint describes a mouse, and on a phone it would cover a third of the
    tree, so it steps aside; the toolbar wraps instead of overflowing. */
 
-/* The toolbar and the legend need room to share the top row. Below that the
-   legend keeps every word and moves down to the free corner instead. */
-@media (max-width: 1040px) {
-  #hint { top: auto; bottom: 18px; left: 18px; right: auto; text-align: left; }
+@media (min-width: 761px) {
+  #tree-menu { display: none; }
+  #tree-menu.menu-open {
+    display: flex; flex-direction: column; align-items: stretch;
+    position: absolute; z-index: 4; top: 36px; left: 8px; width: 318px;
+    max-height: calc(100% - 44px); overflow-y: auto; overscroll-behavior: contain;
+    padding: 6px; border: 1px solid var(--line); border-radius: 10px;
+    background: var(--panel-solid); box-shadow: var(--panel-shadow);
+  }
+  #tree-menu > .panel {
+    position: static; margin: 0; inset: auto; transform: none;
+    background: none; backdrop-filter: none; border: 0; border-radius: 0; box-shadow: none;
+  }
+  #tree-menu #toolbar { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 0; align-items: stretch; }
+  #toolbar .btn { text-align: left; letter-spacing: .03em; }
+  #toolbar #btn-unplaced, #toolbar .name-control, #toolbar .readout { grid-column: 1 / -1; }
+  #toolbar #btn-unplaced { white-space: normal; }
+  #toolbar .name-control { justify-content: space-between; }
+  #toolbar .readout { order: 1; font-size: 10px; padding: 5px 10px; }
+  #toolbar .sep { display: none; }
+  #tree-menu #zoombar { order: 3; align-self: flex-start; padding: 1px 4px; }
+  #tree-menu #hint { border-top: 1px solid var(--line); margin-top: 4px; padding: 8px; text-align: left; }
+  #gens-list { position: static; transform: none; max-height: 120px; margin: 4px 0; }
+  .gens-wrap:has(#gens-list:not([hidden])) { vertical-align: top; }
 }
 
 /* ---- phones ------------------------------------------------------------ */
 /* One bar across the top, in the band the generation numerals had — they are
    the first thing to go, being the least use on a screen this size. Everything
    else is cut to its shortest legible form: the theme is a sun or a moon, the
-   link is its first letter, the count of who is on screen and the zoom
-   percentage step out entirely. What still does not fit scrolls sideways. */
+   link is its first letter, and the count of who is on screen steps out.
+   What still does not fit scrolls sideways. */
 
 @media (max-width: 760px) {
   #strip { display: none; }
@@ -489,7 +548,10 @@ a.btn { display: inline-block; line-height: normal; }
     overscroll-behavior-x: contain;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
+    touch-action: pan-x;
   }
+  .bar-scroll > * { flex: none; }
+  .name-control { padding: 2px 7px; font-size: 10px; }
   .bar-scroll::-webkit-scrollbar { display: none; }
 
   .btn { padding: 6px 7px; font-size: 9.5px; letter-spacing: 0.04em; }
@@ -510,7 +572,6 @@ a.btn { display: inline-block; line-height: normal; }
   :root[data-theme="dark"] .icon-moon { display: none; }
   :root[data-theme="dark"] .icon-sun { display: inline-block; }
 
-  #zoom { display: none; }
   #zoombar { bottom: 12px; right: 12px; }
 
   /* A blurred backdrop is re-read and re-blurred every frame the tree moves

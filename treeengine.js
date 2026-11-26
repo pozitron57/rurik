@@ -27,6 +27,32 @@ function measure(text, font) {
 
 let _uid = 0;
 
+// Most patronymics have a regular ending. A few older forms do not;
+// Бабич and Путятич also occur as family names and are kept.
+const patronymic = /\s+\(?[А-ЯЁ][а-яё]*(?:ович|евич|ёвич|лавич|вна|ична|ьич|полчич|итич|кулич|зьмич)(?:\(\?\)|\??\)?)?(?=[\s,.?]|$)/g;
+
+function shortNames(name) {
+  const without = name.replace(patronymic, word => word.trim() === 'Гориславич' ? word : '');
+  const bare = name.replace(/^(?:св\.|кн\.|Царевич|Вещий)\s+/, '');
+  // Keep genuinely alternative given names, question marks and unnamed entries.
+  const match = bare.match(/^[А-ЯЁа-яё-]+\??(?: или [А-ЯЁ][а-яё-]+| \((?:Василько|Михаил|Андриан|Дмитрий|Кир|Святослав|Георгий)\??\)\??)?/);
+  const given = /^(Четвёртый сын|Кто-то|Дети|Сын$|кн\.)/.test(name) ? name : match?.[0] || name;
+  return {full: name, 'no-patronymic': without, given};
+}
+
+const dateText = value => (value || '').trim().replace(/^\?$/, '')
+  .replace(/^>\s*/, 'после ').replace(/^<\s*/, 'до ');
+
+function lifeDates(b, d) {
+  if (/^(?:не |до |после )/.test(b) && /^(?:не |до |после )/.test(d)) {
+    return 'Рождение — ' + b + ' · смерть — ' + d;
+  }
+  if (b && d) return b + ' — ' + d;
+  if (b) return 'Рождение — ' + b + ' · дата смерти неизвестна';
+  if (d) return 'Дата рождения неизвестна · смерть — ' + d;
+  return 'Даты рождения и смерти не установлены';
+}
+
 export async function loadTree(url) {
   const raw = await (await fetch(url)).json();
   const root = adopt(raw, null, 0);
@@ -38,12 +64,21 @@ export async function loadTree(url) {
 // left from the drawing this page replaced. A spacer that does have children
 // stays, and the file holds exactly one: the root everybody hangs from.
 function adopt(src, parent, depth) {
+  const birth = dateText(src.birth), death = dateText(src.death);
   const n = {
     id: ++_uid,
     name: src.name || '',
-    birth: src.birth || '',
-    death: src.death || '',
-    standalone: src.standalone === true,
+    labels: shortNames(src.name || ''),
+    years: lifeDates(birth, death),
+    birth, death,
+    dated: Boolean(birth || death),
+    familyDates: [birth && 'р. ' + birth, death && 'ум. ' + death].filter(Boolean).join(', '),
+    unplaced: Boolean(src.unplaced),
+    standalone: Boolean(src.standalone || src.unplaced),
+    uncertainDepth: Boolean(src.unplaced || (parent && parent.uncertainDepth)),
+    change: src.change || '',
+    note: src.note || '',
+    sources: src.sources || [],
     depth, parent,
     kids: [],
     open: false,
@@ -56,6 +91,7 @@ function adopt(src, parent, depth) {
     real.push(c);
   }
   n.kids = real.map(c => adopt(c, n, depth + 1));
+  n.allKids = n.kids;
   return n;
 }
 
@@ -69,10 +105,28 @@ function index(root) {
   const byId = new Map();
   const count = (n) => {
     byId.set(n.id, n);
-    return (n.total = n.kids.reduce((s, k) => s + 1 + count(k), 0));
+    n.total = 0;
+    n.descendants = 0;
+    for (const k of n.kids) {
+      count(k);
+      n.total += 1 + k.total;
+      if (!k.standalone) n.descendants += 1 + k.descendants;
+    }
   };
   count(root);
   root.byId = byId;
+}
+
+// A documentary gap is a filter on whole branches. Keep the complete index,
+// the user's folds and individually hidden children intact across the switch.
+export function setUnplacedVisible(root, visible) {
+  function update(n) {
+    n.kids = visible ? n.allKids : n.allKids.filter(k => !k.unplaced);
+    n.total = 0;
+    for (const child of n.kids) n.total += 1 + update(child);
+    return n.total;
+  }
+  update(root);
 }
 
 export function findByName(root, name) {
@@ -83,7 +137,7 @@ export function findByName(root, name) {
 
 function walk(n, fn) {
   fn(n);
-  for (const k of n.kids) walk(k, fn);
+  for (const k of n.allKids) walk(k, fn);
 }
 
 function shownKids(n) {
@@ -112,7 +166,7 @@ function isPartial(n) {
   return n.kids.some(k => k.hidden) && n.kids.some(k => !k.hidden);
 }
 
-export function expandAll(n) { walk(n, m => { m.open = m.kids.length > 0; m.hidden = false; }); }
+export function expandAll(n) { walk(n, m => { m.open = m.allKids.length > 0; m.hidden = false; }); }
 export function collapseAll(n) { walk(n, m => { m.open = false; m.hidden = false; }); }
 
 export function expandDepth(n, gens) {
@@ -145,6 +199,50 @@ export function lineage(n) {
     m = m.parent;
   }
   return out;
+}
+
+// Give an undated person a separately labelled chronological reference. Only
+// follow named, linked generations. A relative's date is never a life date of
+// the person whose tooltip is open.
+export function relativeDate(n) {
+  if ((n.birth && n.death) || n.name.includes('?')) return '';
+  const exactYear = date => {
+    const m = date.match(/^(?:\d{1,2}\s+[а-яё]+\s+)?(\d{3,4})(?:\s*г\.?)?$/i);
+    return m ? Number(m[1]) : 0;
+  };
+  const father = !n.standalone && n.parent?.name && !n.parent.name.includes('?') ? n.parent : null;
+  const fatherDeath = father && exactYear(father.death);
+  if (!n.birth && fatherDeath && (!exactYear(n.death) || fatherDeath + 1 < exactYear(n.death))) {
+    // Allow for a posthumous birth in the following calendar year.
+    return 'Отец — ' + father.name + ' (ум. ' + father.death + '). По этой дате рождение возможно не позднее ' + (fatherDeath + 1) + ' года.';
+  }
+  if (!n.death) {
+    let latest = 0, child;
+    for (const k of n.allKids) {
+      const year = !k.standalone && !k.name.includes('?') && exactYear(k.birth);
+      if (year > latest) { latest = year; child = k; }
+    }
+    if (child && latest > exactYear(n.birth) + 1) {
+      return 'Ребёнок — ' + child.name + ' (р. ' + child.birth + '). По этой дате смерть отца возможна не ранее ' + (latest - 1) + ' года.';
+    }
+  }
+  if (n.dated || /\b(?:[89]\d\d|1[0-6]\d\d)\b|[IVX]+\s+век/i.test(n.note)) return '';
+  let ancestor = n, descendants = [n];
+  const up = ['Отец', 'Дед', 'Прадед', 'Прапрадед'];
+  const down = ['Ребёнок', 'Внук', 'Правнук', 'Праправнук'];
+  for (let i = 0; ancestor || descendants.length; i++) {
+    ancestor = ancestor && !ancestor.standalone ? ancestor.parent : null;
+    if (ancestor?.name.includes('?')) ancestor = null;
+    descendants = descendants.flatMap(p => p.allKids.filter(k => !k.standalone && !k.name.includes('?')));
+    const child = descendants.find(k => k.dated);
+    const ref = ancestor?.dated ? ancestor : child;
+    if (ref) {
+      const relative = ref === ancestor ? (up[i] || 'Предок') : (down[i] || 'Потомок');
+      const distance = i < up.length ? '' : ' (разница в поколениях — ' + (i + 1) + ')';
+      return relative + distance + ' — ' + ref.name + ' (' + ref.familyDates + ').';
+    }
+  }
+  return '';
 }
 
 // Reingold–Tilford / Buchheim linear-time tidy layout over the *visible* subtree.
@@ -263,14 +361,14 @@ export function layout(root, o) {
     n._count = hidden;
     n._badge = showBadge;
     n._caption = partial
-      ? 'показано ' + shownKids(n).length + ' из ' + n.kids.length + ' детей'
+      ? 'показано ' + shownKids(n).length + ' из ' + n.kids.length
       : '';
     // Measured in the face it is drawn in, which is not one face: the main
     // line is set heavier than everybody else, and the badge is the only
     // thing on a card set in the mono. `badgePad` is what the badge costs
     // besides its digits — the flex gap before it and its own padding.
     const nameFont = o.main && o.main.has(n.id) && o.mainFont ? o.mainFont : o.font;
-    let w = measure(n.name, nameFont) + padX * 2 +
+    let w = measure(n.labels[o.nameMode || 'full'], nameFont) + padX * 2 +
       (showBadge ? o.badgePad + measure(String(hidden), o.badgeFont || nameFont) : 0);
     if (partial && o.captionFont) {
       w = Math.max(w, measure(n._caption, o.captionFont) + padX * 2);
@@ -301,16 +399,12 @@ export function layout(root, o) {
 
   const nodes = vis.map(n => {
     const d = n.depth - 1;
-    // Some records store a literal "?" instead of an empty field; both mean
-    // unknown, and a record unknown on both ends has nothing to show.
-    const b = (n.birth || '').trim(), dth = (n.death || '').trim();
-    const known = (v) => v && v !== '?';
     return {
-      id: n.id, node: n, name: n.name, depth: n.depth,
+      id: n.id, node: n, name: n.labels[o.nameMode || 'full'], depth: n.depth,
       x: colX[d], y: Math.round(n.y), w: n.w, colW: colW[d],
       open: n.open, leaf: n.kids.length === 0,
       badge: n._badge, count: n._count, partial: n._partial, caption: n._caption,
-      years: (known(b) || known(dth)) ? (known(b) ? b : '?') + ' — ' + (known(dth) ? dth : '?') : '',
+      years: n.years,
     };
   });
   const byId = new Map(nodes.map(n => [n.id, n]));

@@ -15,6 +15,7 @@ const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 
 // Twenty is both the longest run the picker offers and what shift-click opens,
 // and no branch of the dynasty is deeper than that.
 const MAX_GENS = 20;
+const ZOOM_LEVELS = [0.03, 0.05, 0.1, 0.15, 0.25, 0.33, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
 const generations = (n) => {
   const ten = n % 10, hundred = n % 100;
@@ -27,11 +28,7 @@ const generations = (n) => {
 // enough that resting on one asks a question and gets an answer.
 const TIP_DELAY = 850;
 
-// A finger is not a pointer resting on something. It lands on whoever happens
-// to be under it on its way to dragging the canvas, and it is gone again the
-// moment the tap ends — so it asks no question about that person, and nothing
-// lights up or offers dates in answer. A pen hovers like a mouse and counts as
-// one.
+// Touch uses an explicit hold; ordinary touches can pan without raising a tip.
 const hovers = (e) => e.pointerType !== 'touch';
 
 // The margin the tree keeps from the left of the screen, both when a click
@@ -64,9 +61,20 @@ class Observatory {
     this.wires = document.getElementById('wires');
     this.cards = document.getElementById('cards');
     this.ruler = document.getElementById('ruler');
-    this.zoomLabel = document.getElementById('zoom');
+    this.zoomSelect = document.getElementById('zoom');
+    this.customZoom = this.zoomSelect.options[0];
+    this.zoomOut = document.getElementById('btn-zoom-out');
+    this.zoomIn = document.getElementById('btn-zoom-in');
+    for (const scale of ZOOM_LEVELS) {
+      this.zoomSelect.add(new Option(Math.round(scale * 100) + '%', String(scale)));
+    }
     this.themeBtn = document.getElementById('btn-theme');
     this.toolbar = document.getElementById('toolbar');
+    this.menu = document.getElementById('tree-menu');
+    this.menuToggle = document.getElementById('menu-toggle');
+    this.branchButton = document.getElementById('btn-unplaced');
+    this.nameMode = document.getElementById('name-mode');
+    this.showUnplaced = true;
     this.hintPanel = document.getElementById('hint');
     this.gensCtl = document.getElementById('gens-ctl');
     this.narrow = window.matchMedia('(max-width: 760px)');
@@ -75,6 +83,10 @@ class Observatory {
     this.shownAll = document.getElementById('shown-all');
     this.tipName = document.getElementById('tip-name');
     this.tipMeta = document.getElementById('tip-meta');
+    this.tipYears = document.getElementById('tip-years');
+    this.tipNote = document.getElementById('tip-note');
+    this.tipRelative = document.getElementById('tip-relative');
+    this.tipSources = document.getElementById('tip-sources');
 
     this.state = { nodes: [], links: [], bands: [], ticks: [], width: 0, height: 0 };
     this.cam = { x: 120, y: 120, s: 1 };
@@ -132,10 +144,44 @@ class Observatory {
     let savedGens = null;
     try { savedGens = parseInt(localStorage.getItem('rurik-gens'), 10); } catch (e) {}
     this.buildGens(savedGens);
+    try {
+      const savedMode = localStorage.getItem('rurik-name-mode');
+      if (Array.from(this.nameMode.options).some(option => option.value === savedMode)) this.nameMode.value = savedMode;
+    } catch (e) {}
+    this.opts.nameMode = this.nameMode.value;
     this.applyTheme();
     this.placeGens();
     this.bind();
-    this.relayout(null, () => this.openingView());
+    // The branch report and existing bookmarks link directly to individual records.
+    const position = Number(new URL(window.location.href).searchParams.get('review'));
+    const target = Number.isInteger(position) && position > 0
+      ? Array.from(this.root.byId.values()).filter(n => n.change)[position - 1]
+      : null;
+    if (target) this.openPerson(target);
+    else this.relayout(null, () => this.openingView());
+  }
+
+  openPerson(target) {
+    for (let n = target; n.parent; n = n.parent) n.parent.open = true;
+    eng.expandDepth(target, 1);
+    this.relayout(null, () => {
+      const n = this.shown.get(target.id);
+      this.cam.s = Math.min(1, (this.viewport().w - 2 * EDGE) / n.w);
+      this.centerOn(n);
+    });
+  }
+
+  toggleBranches() {
+    this.showUnplaced = !this.showUnplaced;
+    eng.setUnplacedVisible(this.root, this.showUnplaced);
+    this.branchButton.textContent = (this.showUnplaced ? 'Скрыть' : 'Показать') + ' ветви с неустановленным предком';
+    this.relayoutAroundView();
+  }
+
+  setMenu(open) {
+    this.menu.classList.toggle('menu-open', open);
+    this.menuToggle.setAttribute('aria-expanded', String(open));
+    if (!open && this.gensOpen) this.closeGens();
   }
 
   // ---- layout ----------------------------------------------------------
@@ -158,10 +204,34 @@ class Observatory {
     return L;
   }
 
+  // Keep a surviving card in the same place as the tree repacks. If the
+  // filter removes everything in view, bring the nearest remaining card in.
+  relayoutAroundView() {
+    const { w, h } = this.viewport();
+    const { x, y, s } = this.cam;
+    const cx = (w / 2 - x) / s, cy = (h / 2 - y) / s;
+    let anchor = null, inView = false, nearest = Infinity;
+    for (const n of this.state.nodes) {
+      if (!this.showUnplaced && n.node.uncertainDepth) continue;
+      const dx = Math.max(n.x - cx, cx - (n.x + n.w), 0);
+      const dy = Math.abs(n.y - cy);
+      const visible = dx * s <= w / 2 && dy * s <= h / 2;
+      const distance = dx * dx + dy * dy;
+      if (inView && !visible) continue;
+      if (visible === inView && distance >= nearest) continue;
+      anchor = n;
+      inView = visible;
+      nearest = distance;
+    }
+    if (anchor && !inView) this.relayout(null, () => this.centerOn(this.shown.get(anchor.id)));
+    else this.relayout(anchor?.id);
+  }
+
   relayout(anchorId, then) {
     // Cards are rebuilt below, so anything mid-flash is about to be detached.
     this.clearFlash();
-    const prev = anchorId ? this.state.nodes.find((n) => n.id === anchorId) : null;
+    if (this.touchTip) this.hideTip();
+    const prev = this.shown.get(anchorId);
     const L = this.measured();
     this.shown = new Map(L.nodes.map((n) => [n.id, n]));
     const main = this.mainLine || new Set();
@@ -386,6 +456,7 @@ class Observatory {
   cardHTML(n) {
     return `<div class="node${n.royal ? ' royal' : ''}${(n.depth - 1) % 2 ? ' band-b' : ''}` +
       `${n.badge ? ' badged' : ''}${n.partial ? ' partial' : ''}" data-id="${n.id}"` +
+      ` aria-label="${esc(n.node.name)}"` +
       ` style="left:${n.x}px;top:${n.ty}px">` +
       `<span class="dot"></span>` +
       `<span class="name">${esc(n.name)}</span>` +
@@ -399,6 +470,7 @@ class Observatory {
   // the position and what the mark has to say.
   recard(el, n) {
     const was = el._was;
+    if (was.name !== n.name) el.querySelector('.name').textContent = n.name;
     if (was.x !== n.x || was.ty !== n.ty) {
       el.style.left = n.x + 'px';
       el.style.top = n.ty + 'px';
@@ -440,7 +512,13 @@ class Observatory {
     // changed — and the whole ruler is hidden on a phone anyway.
     if (this.tickScale === c.s) return;
     this.tickScale = c.s;
-    this.zoomLabel.textContent = Math.round(c.s * 100) + '%';
+    if (ZOOM_LEVELS.includes(c.s)) this.zoomSelect.value = String(c.s);
+    else {
+      this.customZoom.textContent = Math.round(c.s * 100) + '%';
+      this.zoomSelect.value = '';
+    }
+    this.zoomOut.disabled = c.s <= ZOOM_LEVELS[0];
+    this.zoomIn.disabled = c.s >= ZOOM_LEVELS[ZOOM_LEVELS.length - 1];
     if (this.narrow.matches) return;
     // Each numeral sits over the middle of its column. It is inverse-scaled to
     // stay legible, so the half-width it must back off by is a screen measure
@@ -490,6 +568,13 @@ class Observatory {
     };
   }
 
+  centerOn(node) {
+    const { w, h } = this.viewport();
+    this.cam.x = w / 2 - (node.x + node.w / 2) * this.cam.s;
+    this.cam.y = h / 2 - node.y * this.cam.s;
+    this.applyCam();
+  }
+
   fit() {
     const r = this.viewport();
     const w = this.state.width || 1, h = this.state.height || 1;
@@ -497,7 +582,7 @@ class Observatory {
     // window and a share of the window on a phone, where 200px of padding
     // would leave almost nothing to fit into.
     const padW = Math.min(200, r.w * 0.18), padH = Math.min(210, r.h * 0.25);
-    const s = Math.max(0.03, Math.min(1.15, Math.min((r.w - padW) / w, (r.h - padH) / h)));
+    const s = Math.max(ZOOM_LEVELS[0], Math.min(1.15, (r.w - padW) / w, (r.h - padH) / h));
     this.cam.s = s;
     this.cam.x = Math.max(30, (r.w - w * s) / 2);
     this.cam.y = 40 + Math.max(0, (r.h - 80 - h * s) / 2);
@@ -544,12 +629,12 @@ class Observatory {
     }
   }
 
-  zoomBy(f, cx, cy, queued) {
+  zoomTo(scale, cx, cy, queued) {
     const r = this.stage.getBoundingClientRect();
     const px = cx == null ? r.width / 2 : cx - r.left;
     const py = cy == null ? r.height / 2 : cy - r.top;
     const c = this.cam;
-    const ns = Math.max(0.03, Math.min(4, c.s * f));
+    const ns = Math.max(ZOOM_LEVELS[0], Math.min(ZOOM_LEVELS[ZOOM_LEVELS.length - 1], scale));
     c.x = px - (px - c.x) * (ns / c.s);
     c.y = py - (py - c.y) * (ns / c.s);
     c.s = ns;
@@ -663,6 +748,21 @@ class Observatory {
   bind() {
     const st = this.stage;
 
+    this.menuToggle.addEventListener('click', () => this.setMenu(!this.menu.classList.contains('menu-open')));
+    this.branchButton.addEventListener('click', () => this.toggleBranches());
+    this.nameMode.addEventListener('change', () => {
+      this.opts.nameMode = this.nameMode.value;
+      try { localStorage.setItem('rurik-name-mode', this.nameMode.value); } catch (e) {}
+      this.relayoutAroundView();
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (this.tipId) this.hideTip();
+      else if (!this.narrow.matches && this.menu.classList.contains('menu-open')) {
+        this.setMenu(false);
+        this.menuToggle.focus();
+      }
+    });
     document.getElementById('btn-collapse').addEventListener('click', () => {
       eng.collapseAll(this.root); this.root.open = true; this.relayout(null, () => this.fit());
     });
@@ -673,8 +773,9 @@ class Observatory {
     this.themeBtn.addEventListener('click', () => {
       this.setTheme(this.themeName === 'dark' ? 'light' : 'dark');
     });
-    document.getElementById('btn-zoom-in').addEventListener('click', () => this.zoomBy(1.3));
-    document.getElementById('btn-zoom-out').addEventListener('click', () => this.zoomBy(1 / 1.3));
+    this.zoomSelect.addEventListener('change', () => this.zoomTo(Number(this.zoomSelect.value)));
+    this.zoomIn.addEventListener('click', () => this.zoomTo(ZOOM_LEVELS.find(s => s > this.cam.s) ?? this.cam.s));
+    this.zoomOut.addEventListener('click', () => this.zoomTo(ZOOM_LEVELS.findLast(s => s < this.cam.s) ?? this.cam.s));
 
     this.gensBtn.addEventListener('click', () => {
       if (this.gensOpen) this.closeGens(); else this.openGens();
@@ -708,17 +809,23 @@ class Observatory {
     this.gensWrap.addEventListener('keydown', (e) => this.gensKey(e));
     document.addEventListener('pointerdown', (e) => {
       if (this.gensOpen && !e.target.closest('.gens-wrap')) this.closeGens();
+      if (this.touchTip && !this.tip.contains(e.target)) this.hideTip();
+      if (!this.narrow.matches && this.menu.classList.contains('menu-open') && !e.target.closest('#tree-menu, #menu-toggle')) this.setMenu(false);
     }, true);
 
     st.addEventListener('wheel', (e) => {
+      if (e.target.closest('#tree-menu, #menu-toggle, #tip')) return;
       e.preventDefault();
-      this.zoomBy(Math.pow(0.9988, e.deltaY * (e.deltaMode === 1 ? 18 : 1)), e.clientX, e.clientY, true);
+      const factor = Math.pow(0.9988, e.deltaY * (e.deltaMode === 1 ? 18 : 1));
+      this.zoomTo(this.cam.s * factor, e.clientX, e.clientY, true);
     }, { passive: false });
 
     let drag = null, moved = 0;
     const pts = new Map();
     st.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('.panel')) return;
+      if (e.target.closest('#tree-menu, #menu-toggle, #tip')) return;
+      this.holdTriggered = false;
+      this.lastInput = e.pointerType;
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (e.button === 2) return;
       if (pts.size === 2) {
@@ -729,11 +836,15 @@ class Observatory {
       moved = 0;
       st.classList.add('grabbing');
       const card = e.target.closest && e.target.closest('[data-id]');
-      if (card && e.pointerType === 'touch') this.startLongPress(card);
+      if (e.pointerType === 'touch') {
+        this.hideTip();
+        this.tipPos = null;
+        if (card) this.startLongPress(card, {x: e.clientX, y: e.clientY});
+      }
     });
     st.addEventListener('pointermove', (e) => {
       if (pts.has(e.pointerId)) pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (hovers(e)) { this.tipPos = { x: e.clientX, y: e.clientY }; this.moveTip(); }
+      if (hovers(e) && !this.touchTip) this.tipPos = { x: e.clientX, y: e.clientY };
       if (pts.size === 2 && this.pinch) { this.doPinch(pts); return; }
       if (!drag) return;
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
@@ -760,11 +871,11 @@ class Observatory {
       if (this.camFrame) this.applyCam();
     };
     st.addEventListener('pointerup', up);
-    st.addEventListener('pointercancel', up);
+    st.addEventListener('pointercancel', e => { up(e); if (this.touchTip) this.hideTip(); });
     st.addEventListener('pointerleave', up);
 
     this.camEl.addEventListener('click', (e) => {
-      if (moved > 4 || this.suppress) return;
+      if (moved > 4 || this.holdTriggered) return;
       const card = e.target.closest('[data-id]');
       if (!card) return;
       const n = this.find(+card.dataset.id);
@@ -788,15 +899,19 @@ class Observatory {
     });
     st.addEventListener('contextmenu', (e) => {
       const card = e.target.closest && e.target.closest('[data-id]');
-      e.preventDefault();
       if (!card) return;
+      e.preventDefault();
+      if (this.lastInput === 'touch' || e.pointerType === 'touch') return;
       const n = this.find(+card.dataset.id);
       if (n) this.hideAnimated(n, card);
     });
     this.camEl.addEventListener('pointerover', (e) => {
       if (!hovers(e)) return;
       const card = e.target.closest('[data-id]');
-      if (!card || card === this.hoverEl) return;
+      if (!card) return;
+      clearTimeout(this.tipLeave);
+      if (card === this.hoverEl && this.tipId) return;
+      this.hideTip();
       this.hoverEl = card;
       this.setHi(+card.dataset.id);
       // The line back to Рюрик lights at once — that is the answer to moving
@@ -810,13 +925,19 @@ class Observatory {
       const card = e.target.closest('[data-id]');
       if (!card) return;
       if (e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('[data-id]') === card) return;
-      this.hoverEl = null; this.hideTip(); this.clearHi();
+      this.hoverEl = null;
+      clearTimeout(this.tipT);
+      this.clearHi();
+      if (!this.tip.contains(e.relatedTarget)) this.tipLeave = setTimeout(() => this.hideTip(), 180);
     });
+    this.tip.addEventListener('pointerenter', () => clearTimeout(this.tipLeave));
+    this.tip.addEventListener('pointerleave', e => { if (hovers(e) && !this.touchTip) this.hideTip(); });
     // Both, deliberately: the media query is the right signal, but it does not
     // always deliver on a programmatic resize, and placeGens costs one
     // comparison when there is nothing to move.
     this.narrow.addEventListener('change', () => {
       this.closeGens(); this.placeGens();
+      this.setMenu(false); this.hideTip();
       this.cullViewport = null; this.sceneMode = null; this.tickScale = null;
       this.applyCam();
     });
@@ -835,54 +956,60 @@ class Observatory {
     const a = [...pts.values()];
     const d = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
     if (!this.pinch.d) return;
-    this.zoomBy((this.pinch.s * (d / this.pinch.d)) / this.cam.s, (a[0].x + a[1].x) / 2, (a[0].y + a[1].y) / 2, true);
+    this.zoomTo(this.pinch.s * d / this.pinch.d, (a[0].x + a[1].x) / 2, (a[0].y + a[1].y) / 2, true);
   }
 
-  startLongPress(card) {
+  startLongPress(card, pos) {
     this.cancelLongPress();
     this.lp = setTimeout(() => {
-      this.lp = null; this.suppress = true;
-      const n = this.find(+card.dataset.id);
-      if (n) this.hideAnimated(n, card);
-      setTimeout(() => { this.suppress = false; }, 700);
+      this.lp = null;
+      this.holdTriggered = true;
+      this.tipPos = pos;
+      this.touchTip = true;
+      this.setHi(+card.dataset.id);
+      this.showTip(card);
     }, 550);
   }
   cancelLongPress() { if (this.lp) { clearTimeout(this.lp); this.lp = null; } }
 
-  // On a wide-open tree a node just vanishing reads as a glitch, so the card
-  // itself flies into the parent it folded into, and that parent lights up.
   hideAnimated(node, card) {
-    const parentId = node.parent && node.parent.id;
+    if (!eng.hide(node)) return;
     const stage = this.stage.getBoundingClientRect();
     const from = card.getBoundingClientRect();
-    const ghost = card.cloneNode(true);
-    if (!eng.hide(node)) return;
     this.clearHi();
     this.hideTip();
-    this.relayout(parentId, () => {
-      this.applyCam();
-      // The parent may sit just beyond the mobile paint window. Its model
-      // position is the authoritative destination and avoids forcing layout
-      // (or reading a zero rectangle from a culled card).
-      const target = this.shown.get(parentId);
-      if (target) {
-        const s = this.cam.s;
-        const to = {
-          left: stage.left + this.cam.x + target.x * s,
-          top: stage.top + this.cam.y + target.ty * s,
-        };
-        ghost.style.cssText += ';position:absolute;margin:0;pointer-events:none;z-index:40;' +
-          'left:' + (from.left - stage.left) + 'px;top:' + (from.top - stage.top) + 'px;' +
-          'transform-origin:0 0;';
-        this.stage.appendChild(ghost);
-        const a = ghost.animate([
-          { transform: 'translate(0,0) scale(' + s + ')', opacity: 1 },
-          { transform: 'translate(' + (to.left - from.left) + 'px,' + (to.top - from.top) + 'px) scale(' + (s * 0.2) + ')', opacity: 0 },
-        ], { duration: 430, easing: 'cubic-bezier(0.4, 0, 0.2, 1)' });
-        a.onfinish = () => ghost.remove();
-        a.oncancel = () => ghost.remove();
-      }
-      this.flash(parentId);
+    this.relayout(null, () => {
+      const target = this.shown.get(node.parent.id);
+      this.centerOn(target);
+      this.flash(target.id);
+
+      // The pulse is a round, non-scaling SVG stroke. Even when the whole
+      // dynasty fits on screen, its destination shows up at screen size.
+      const targetX = target.x + target.w / 2;
+      const pulse = document.createElementNS(this.wires.namespaceURI, 'path');
+      pulse.setAttribute('d', 'M' + targetX + ',' + target.y + 'h0');
+      pulse.classList.add('fold-pulse');
+      pulse.addEventListener('animationend', () => pulse.remove(), { once: true });
+      this.wires.appendChild(pulse);
+
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      const ghost = card.cloneNode(true);
+      ghost.removeAttribute('data-id');
+      ghost.setAttribute('aria-hidden', 'true');
+      ghost.classList.add('fold-ghost');
+      const left = from.left - stage.left, top = from.top - stage.top;
+      ghost.style.left = left + 'px';
+      ghost.style.top = top + 'px';
+      this.stage.appendChild(ghost);
+
+      const s = this.cam.s, shrink = 0.2;
+      const dx = this.cam.x + targetX * s - left - from.width * shrink / 2;
+      const dy = this.cam.y + target.y * s - top - from.height * shrink / 2;
+      const flight = ghost.animate([
+        { transform: 'translate(0,0) scale(' + s + ')', opacity: 1 },
+        { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(' + s * shrink + ')', opacity: 0 },
+      ], { duration: 430, easing: 'cubic-bezier(0.4, 0, 0.2, 1)' });
+      flight.onfinish = flight.oncancel = () => ghost.remove();
     });
   }
 
@@ -944,14 +1071,26 @@ class Observatory {
 
   showTip(card) {
     const n = this.shown.get(+card.dataset.id);
-    // Nothing to say without dates — the name is already on screen.
-    if (!n || !n.years) { this.hideTip(); return; }
+    if (!n) { this.hideTip(); return; }
     this.tipId = n.id;
-    this.tipName.textContent = n.name;
-    const src = this.find(n.id);
-    const bits = [n.years, 'колено ' + n.depth];
-    if (src && src.total) bits.push('потомков ' + src.total);
+    this.tipName.textContent = n.node.name;
+    this.tipYears.textContent = n.years;
+    const src = n.node;
+    const bits = [src.uncertainDepth ? 'линия предков неполна' : 'колено ' + n.depth];
+    if (src.descendants) bits.push('потомков ' + src.descendants);
     this.tipMeta.textContent = bits.join('  ·  ');
+    this.tipNote.textContent = src.note;
+    this.tipRelative.textContent = eng.relativeDate(src);
+    this.tipSources.replaceChildren(...src.sources.map((url, i) => {
+      const link = document.createElement('a');
+      link.textContent = src.sources.length === 1 ? 'Источник' : 'Источник ' + (i + 1);
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      return link;
+    }));
+    card.setAttribute('aria-describedby', 'tip');
+    this.tip.setAttribute('aria-hidden', 'false');
     this.tip.style.opacity = '1';
     this.moveTip();
   }
@@ -962,11 +1101,21 @@ class Observatory {
     let x = this.tipPos.x - r.left + 14, y = this.tipPos.y - r.top - h - 12;
     if (x + w > r.width - 8) x = this.tipPos.x - r.left - w - 14;
     if (y < 36) y = this.tipPos.y - r.top + 18;
+    x = Math.max(8, Math.min(x, r.width - w - 8));
+    y = Math.max(8, Math.min(y, r.height - h - 8));
     this.tip.style.transform = 'translate(' + x + 'px,' + y + 'px)';
   }
   hideTip() {
     clearTimeout(this.tipT);
+    clearTimeout(this.tipLeave);
+    this.painted.get(this.tipId)?.removeAttribute('aria-describedby');
+    if (this.touchTip) {
+      this.touchTip = false;
+      this.tipPos = null;
+      this.clearHi();
+    }
     this.tipId = null;
+    this.tip.setAttribute('aria-hidden', 'true');
     this.tip.style.opacity = '0';
     this.tip.style.transform = 'translate(-9999px,-9999px)';
   }

@@ -1,8 +1,8 @@
-The goal of the project is to create the complete family tree for the Rurik dynasty (Rurikids) who ruled the lands of Rus from 862 until 1598. This family tree currently contains 1052 nodes.
+The goal of the project is to create the complete family tree for the Rurik dynasty (Rurikids) who ruled the lands of Rus from 862 until 1598. This family tree currently contains 2827 labeled nodes.
 
-*The animation is in Russian but it is translated on the actual web page [lisakov.com/en/projects/tree](https://lisakov.com/en/projects/tree/).*
+The interactive tree is in Russian. [Open the family tree](https://lisakov.com/projects/tree/).
 
-[![Rurikids](https://lisakov.com/animation/tree.gif)](https://lisakov.com/en/projects/tree/)
+[![Rurikids](https://lisakov.com/animation/tree.gif)](https://lisakov.com/projects/tree/)
 
 
 ## Authors:
@@ -62,19 +62,33 @@ without being drawn or highlighted as Rurik's daughter:
 
     Ольга, жена Игоря | ок. 890 г. | 969 г. | standalone
 
+The fourth field accepts space-separated flags. `unplaced` puts a person
+beside the relevant branch when the parent is unknown. Their own documented
+children stay connected. The `added` and `corrected` flags identify records
+linked from the [branch report](output/open-questions.html). Existing links
+such as `?review=1` open the corresponding person in the tree. The optional
+fifth field holds a short note about the record.
+An optional sixth field lists the biographical source URLs, separated by
+spaces. Life dates may include documented limits such as `не позднее 1550`.
+A dated appearance in an army register gives a bound on the lifespan. The
+note identifies the record. Unknown dates stay empty in the source.
+
 `json_gen.py` reads `source.data` and writes `tree.json`, which is what the
 page loads. Edit the source, run the script, commit both.
 
 ## Implemented functions:
 
-- «Collapse», «show everyone» and «fit» buttons
+- «Collapse», «show everyone» and «fit» buttons. The zoom menu and +/− buttons offer fixed levels including 100%.
 - Dark and light themes, remembered between visits
 - A click opens one generation, alt/shift-click twenty, a double click the whole branch
-- A right click (long press on a touch screen) hides a person inside the parent, which lights up to say where they went
+- A right click hides a person and centers the view on their parent. A flash marks the parent even at the smallest zoom level.
 - Opening a node lights up the children it just revealed, and the wires they hang from, in that same colour, and slides the camera sideways — never zooming — to bring it on screen; when the new generations are too wide to fit, the clicked one goes to the left edge
 - A generation ruler in Roman numerals above the columns, thinned out as you zoom away
 - The main dynastic line — Рюрик → … → Иван IV Грозный — stays lit at all times; hovering anyone else traces their own line back to Рюрик
-- Pop-ups with the info about a person on mouse hover: years, generation, number of descendants
+- Hover over a name or hold it on a touchscreen to see the full name, life dates, notes and available sources. A tap outside dismisses the touch tooltip.
+- The desktop «Меню» button in the generation ruler opens and closes the controls. Phones keep the scrollable toolbar.
+- The branch filter hides or restores a branch with an unknown ancestor together with its descendants. It keeps the current zoom and anchors the view to a remaining card.
+- Labels can show full names, omit patronymics, or show given names only. Columns adapt to the selected mode, which is remembered between visits.
 
 ## Functions to be implemented:
 

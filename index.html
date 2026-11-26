@@ -66,8 +66,13 @@
 
   <div id="strip">
     <div id="ruler"></div>
+    <button id="menu-toggle" type="button" aria-expanded="false" aria-controls="tree-menu">
+      <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2 4h12M2 8h12M2 12h12"/></svg>
+      Меню
+    </button>
   </div>
 
+  <div id="tree-menu" aria-label="Управление древом" role="group">
   <!-- On a phone the buttons scroll sideways inside .bar-scroll; the generations
        picker is moved out here beside it, so its dropdown is not clipped by
        that scroller. On a wider screen .bar-scroll is display:contents and the
@@ -76,6 +81,14 @@
     <div class="bar-scroll">
       <button class="btn" id="btn-collapse" type="button">СВЕРНУТЬ</button>
       <button class="btn" id="btn-expand" type="button">РАСКРЫТЬ ВСЁ</button>
+      <button class="btn" id="btn-unplaced" type="button">Скрыть ветви с неустановленным предком</button>
+      <label class="name-control">Подписи
+        <select id="name-mode">
+          <option value="full">Полные</option>
+          <option value="no-patronymic">Без отчеств</option>
+          <option value="given">Только имена</option>
+        </select>
+      </label>
       <span class="sep"></span>
       <button class="btn" id="btn-fit" type="button">УМЕСТИТЬ</button>
       <span class="sep"></span>
@@ -87,13 +100,15 @@
       <span class="sep"></span>
       <a class="btn" href="/blog/rurik-pedigree/" title="Об авторах, истории создания, планах и обратной связи">О<span class="wide-only">&nbsp;СТРАНИЦЕ</span></a>
       <span class="sep"></span>
-      <span class="readout" title="Сколько человек сейчас на экране из всех, кто есть в древе">ПОКАЗАНО <span id="shown-n">0</span> / <span id="shown-all">0</span></span>
+      <span class="readout" title="Число раскрытых карточек из общего числа с учётом фильтра ветвей">ПОКАЗАНО <span id="shown-n">0</span> / <span id="shown-all">0</span></span>
     </div>
   </div>
 
   <div id="zoombar" class="panel">
     <button class="zbtn" id="btn-zoom-out" type="button" aria-label="Уменьшить">&minus;</button>
-    <span id="zoom">100%</span>
+    <select id="zoom" aria-label="Масштаб древа" title="Выбрать масштаб">
+      <option value="" hidden disabled selected>100%</option>
+    </select>
     <button class="zbtn" id="btn-zoom-in" type="button" aria-label="Увеличить">+</button>
   </div>
 
@@ -102,9 +117,15 @@
     <span class="mouse-only">ПРАВЫЙ КЛИК — СПРЯТАТЬ · КОЛЕСО — МАСШТАБ</span>
   </div>
 
-  <div id="tip">
+  </div>
+
+  <div id="tip" role="tooltip" aria-hidden="true">
     <div id="tip-name"></div>
+    <div id="tip-years"></div>
+    <div id="tip-note"></div>
+    <div id="tip-relative"></div>
     <div id="tip-meta"></div>
+    <div id="tip-sources"></div>
   </div>
 
 </div>
