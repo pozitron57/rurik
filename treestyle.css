@@ -470,10 +470,17 @@ button[aria-expanded="true"] > .disclosure-mark { transform: rotate(45deg); }
 #share-fallback .btn { justify-self: end; }
 #tip-branch { color: var(--tip-meta); font-size: 11px; margin: 3px 0 5px; }
 #tip-branch:empty { display: none; }
-.name-control { display: inline-flex; align-items: center; gap: 8px; padding: 5px 8px; font: 11px var(--mono); color: var(--panel-text); }
+.name-control { display: inline-grid; grid-template-columns: auto auto; align-items: center; gap: 8px; padding: 5px 8px; font: 11px var(--mono); color: var(--panel-text); }
 .name-control select, #zoom {
   font: inherit; color: var(--ink); background: var(--panel-solid); border: 1px solid var(--line);
   padding: 3px 5px; border-radius: 4px; cursor: pointer;
+}
+.name-control select, .name-control::after { grid-area: 1 / 2; }
+.name-control select { appearance: none; padding-inline: 8px 28px; }
+.name-control::after {
+  content: ''; justify-self: end; margin-inline-end: 11px; pointer-events: none;
+  width: 6px; height: 6px; box-sizing: border-box; border: solid var(--ink); border-width: 0 1px 1px 0;
+  transform: translateY(-2px) rotate(45deg);
 }
 
 #btn-theme { display: inline-flex; align-items: center; gap: 5px; }
