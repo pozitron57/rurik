@@ -28,7 +28,7 @@
   })();
   </script>
 
-  <link href="treestyle.css?v=select-spacing-1" rel="stylesheet" type="text/css">
+  <link href="treestyle.css?v=select-spacing-2" rel="stylesheet" type="text/css">
   <!-- Both weights: 400 is the chrome, and 500 is the badge on a folded
        branch, whose width the column widths are measured from. -->
   <link rel="preload" href="jetbrainsmono-400.woff2" as="font" type="font/woff2" crossorigin>
@@ -124,11 +124,13 @@
       <button class="btn" id="btn-expand" type="button">РАСКРЫТЬ ВСЁ</button>
       <button class="btn" id="btn-unplaced" type="button">Показать ветви с неустановленным предком</button>
       <label class="name-control">Подписи
-        <select id="name-mode">
-          <option value="full">Полные</option>
-          <option value="no-patronymic">Без отчеств</option>
-          <option value="given">Только имена</option>
-        </select>
+        <span class="select-wrap">
+          <select id="name-mode">
+            <option value="full">Полные</option>
+            <option value="no-patronymic">Без отчеств</option>
+            <option value="given">Только имена</option>
+          </select>
+        </span>
       </label>
       <span class="sep"></span>
       <button class="btn" id="btn-fit" type="button">УМЕСТИТЬ</button>
@@ -148,9 +150,11 @@
 
   <div id="zoombar" class="panel">
     <button class="zbtn" id="btn-zoom-out" type="button" aria-label="Уменьшить">&minus;</button>
-    <select id="zoom" aria-label="Масштаб древа" title="Выбрать масштаб">
-      <option value="" hidden disabled selected>100%</option>
-    </select>
+    <span class="select-wrap">
+      <select id="zoom" aria-label="Масштаб древа" title="Выбрать масштаб">
+        <option value="" hidden disabled selected>100%</option>
+      </select>
+    </span>
     <button class="zbtn" id="btn-zoom-in" type="button" aria-label="Увеличить">+</button>
   </div>
 
