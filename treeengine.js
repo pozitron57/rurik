@@ -192,14 +192,16 @@ function childVisibility(n) {
     else if (child.hidden) manual.push(child);
   }
   const available = total - filtered.length;
-  const shown = isOpen(n) ? available - manual.length : 0;
+  const open = isOpen(n);
+  const shown = open ? available - manual.length : 0;
+  const partial = shown > 0 && shown < total;
   let caption = '';
-  if ((isOpen(n) || !available) && (filtered.length || manual.length)) {
+  if (partial) {
     caption = 'показано ' + shown + ' из ' + total;
-  } else if (filtered.length) {
+  } else if (!open && available > 0 && filtered.length) {
     caption = 'доступно ' + available + ' из ' + total;
   }
-  return {total, shown, filtered, manual, caption};
+  return {total, shown, partial, filtered, manual, caption};
 }
 
 export function expandAll(n) {
@@ -216,6 +218,15 @@ export function foldAfterGeneration(root, depth) {
   // root in a much later column. It has no earlier ancestor we can fold.
   if (root.kids.some(n => n.depth > depth)) {
     root.detachedThrough = Math.min(root.detachedThrough || depth, depth);
+  }
+}
+
+export function expandNextGeneration(parents) {
+  for (const parent of parents) {
+    parent.open = true;
+    // A child can still be open behind a folded parent. The ruler takes
+    // exactly one step, including along automatically opened ancestor paths.
+    for (const child of shownKids(parent)) child.open = child.contextOpen = false;
   }
 }
 
@@ -468,7 +479,8 @@ export function layout(root, o) {
       id: n.id, node: n, name: n.labels[o.nameMode || 'full'], depth: n.depth,
       x: colX[d], y: Math.round(n.y), w: n.w, colW: colW[d],
       open: isOpen(n), leaf: n.kids.length === 0,
-      badge: n._badge, count: n.total, partial: n._children.shown > 0 && n._children.shown < n._children.total,
+      badge: n._badge, count: n.total, partial: n._children.partial,
+      solid: n._badge || (n._children.total > 0 && n._children.shown === 0),
       children: n._children, caption: n._caption,
       years: n.years,
     };
@@ -497,5 +509,6 @@ export function layout(root, o) {
 
   let maxY = 0;
   for (const n of nodes) maxY = Math.max(maxY, n.y);
-  return { nodes, links, width, height: maxY + rowH, colX, colW, count: vis.length };
+  const nextParents = vis.filter(n => n.depth === colX.length && n.kids.some(k => !k.hidden));
+  return { nodes, links, width, height: maxY + rowH, colX, colW, count: vis.length, nextParents };
 }

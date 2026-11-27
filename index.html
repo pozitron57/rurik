@@ -28,13 +28,13 @@
   })();
   </script>
 
-  <link href="treestyle.css?v=generation-folds-1" rel="stylesheet" type="text/css">
+  <link href="treestyle.css?v=generation-step-2" rel="stylesheet" type="text/css">
   <!-- Both weights: 400 is the chrome, and 500 is the badge on a folded
        branch, whose width the column widths are measured from. -->
   <link rel="preload" href="jetbrainsmono-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="jetbrainsmono-500.woff2" as="font" type="font/woff2" crossorigin>
 
-  <script type="module" src="tree.js?v=generation-folds-1"></script>
+  <script type="module" src="tree.js?v=generation-step-2"></script>
 </head>
 
 <body>
@@ -98,9 +98,10 @@
       <div id="branch-options" role="group" aria-label="Исторические ветви"></div>
       <details class="branch-help">
         <summary>Как выделены ветви</summary>
-        <p>В скобках — число людей в ветви вместе с её младшими линиями. Стрелка рядом с названием открывает их список. Кнопка «Раскрыть выбранное» разворачивает все колена отмеченных ветвей. Нажмите номер колена над древом, чтобы свернуть все последующие.</p>
+        <p>В скобках — число людей в ветви вместе с её младшими линиями. Стрелка рядом с названием открывает их список. Кнопка «Раскрыть выбранное» разворачивает все колена отмеченных ветвей.</p>
+        <p>Нажмите номер колена, чтобы свернуть все последующие. Щелчок по номеру с плюсом открывает детей всех показанных в этом колене князей. Галочки ветвей и ручное скрытие продолжают действовать.</p>
         <p>Серый пунктир ведёт через известных предков за пределами выбора. Если связь с предками неизвестна, линия начинается отдельно. Колено у такой семьи условное. На шкале стоит «?», когда это относится ко всем видимым именам в колонке.</p>
-        <p>Кнопка «Скрыть ветви с неустановленным предком» убирает такие семьи из древа и из чисел в скобках.</p>
+        <p>По умолчанию семьи с неустановленным предком скрыты. Кнопка «Показать ветви с неустановленным предком» добавляет их в древо и в числа в скобках.</p>
         <p>Названия следуют российской генеалогической традиции. Цвета подобраны для этой схемы.
           <a href="https://ru.wikisource.org/wiki/ЭСБЕ/Рюриковичи" target="_blank" rel="noopener">ЭСБЕ, «Рюриковичи»</a> ·
           <a href="https://kpfu.ru/staff_files/F1502925085/UMP_Genealogiya.pdf#page=8" target="_blank" rel="noopener">В. В. Астафьев, «Генеалогия», с. 8–9</a></p>
@@ -121,7 +122,7 @@
       <button class="btn" id="btn-share" type="button" aria-label="Скопировать ссылку на этот вид" title="Скопировать ссылку на этот вид">Скопировать ссылку<span class="wide-only">&nbsp;на этот вид</span></button>
       <button class="btn" id="btn-collapse" type="button">СВЕРНУТЬ</button>
       <button class="btn" id="btn-expand" type="button">РАСКРЫТЬ ВСЁ</button>
-      <button class="btn" id="btn-unplaced" type="button">Скрыть ветви с неустановленным предком</button>
+      <button class="btn" id="btn-unplaced" type="button">Показать ветви с неустановленным предком</button>
       <label class="name-control">Подписи
         <select id="name-mode">
           <option value="full">Полные</option>
@@ -155,7 +156,7 @@
 
   <div id="hint" class="panel">
     <span id="gens-ctl"><span class="wide-only">КЛИК — </span><span class="gens-wrap"><button type="button" id="gens" class="gens-btn" aria-haspopup="listbox" aria-expanded="false" title="Сколько колен раскрывать по щелчку. Колесо мыши над списком тоже меняет число."><span id="gens-val">2</span><svg class="caret" viewBox="0 0 10 6" aria-hidden="true" focusable="false"><path d="M0 0h10L5 6z"/></svg></button><ul id="gens-list" class="panel" role="listbox" hidden></ul></span> <span id="gens-word">КОЛЕНА</span></span><span class="mouse-only"> · SHIFT — ВЕТВЬ</span><br class="mouse-only">
-    <span class="mouse-only">ПРАВЫЙ КЛИК — СПРЯТАТЬ · КОЛЕСО — МАСШТАБ<br>КЛИК ПО НОМЕРУ КОЛЕНА — СВЕРНУТЬ СЛЕДУЮЩИЕ</span>
+    <span class="mouse-only">ПРАВЫЙ КЛИК — СПРЯТАТЬ · КОЛЕСО — МАСШТАБ<br>НОМЕР КОЛЕНА — СВЕРНУТЬ ПОСЛЕДУЮЩИЕ<br>НОМЕР С ПЛЮСОМ — РАСКРЫТЬ ОДНО КОЛЕНО</span>
   </div>
 
   </div>

@@ -7,7 +7,7 @@
 // what is genuinely its own. Colour is not: it goes out as classes, and
 // treestyle.css turns them into paint.
 
-import * as eng from './treeengine.js?v=generation-folds-1';
+import * as eng from './treeengine.js?v=generation-step-2';
 import { BranchPicker } from './branchpicker.js?v=generation-folds-1';
 import { indexViewKeys, readView, restoreCamera, restoreCards, viewURL } from './viewlink.js?v=generation-folds-1';
 
@@ -81,7 +81,7 @@ class Observatory {
     this.undoButton.title = 'Отменить последнее действие (' + this.undoKeys + ')';
     this.unplacedButton = document.getElementById('btn-unplaced');
     this.nameMode = document.getElementById('name-mode');
-    this.showUnplaced = true;
+    this.showUnplaced = false;
     this.hintPanel = document.getElementById('hint');
     this.gensCtl = document.getElementById('gens-ctl');
     this.narrow = window.matchMedia('(max-width: 760px)');
@@ -95,7 +95,7 @@ class Observatory {
     this.tipRelative = document.getElementById('tip-relative');
     this.tipSources = document.getElementById('tip-sources');
 
-    this.state = { nodes: [], links: [], bands: [], ticks: [], width: 0, height: 0 };
+    this.state = { nodes: [], links: [], bands: [], ticks: [], nextParents: [], width: 0, height: 0 };
     this.cam = { x: 120, y: 120, s: 1 };
     this.ROW_BASE = 21;
     this.ROW_MIN = 16;
@@ -131,6 +131,19 @@ class Observatory {
     this.root = await eng.loadTree('tree.json?v=generation-folds-1');
     indexViewKeys(this.root);
     this.branchPicker = new BranchPicker(this.root.branches, (id, solo) => this.applyBranchFilter(id, solo));
+    // A direct link must also be able to open a person or an entire line
+    // whose connection to the main tree is unknown.
+    const params = new URL(window.location.href).searchParams;
+    const position = Number(params.get('review'));
+    const target = Number.isInteger(position) && position > 0
+      ? Array.from(this.root.byId.values()).filter(n => n.change)[position - 1]
+      : null;
+    const branch = this.branchPicker.groups.get(params.get('branch'));
+    if (target) this.showUnplaced = target.uncertainDepth;
+    else if (branch) {
+      const {all, placed} = this.root.branchCounts;
+      this.showUnplaced = branch.ids.some(id => all.has(id)) && !branch.ids.some(id => placed.has(id));
+    }
     this.filterBranches();
     this.root.open = true;
     this.root.kids.forEach((k) => eng.expandDepth(k, 4));
@@ -162,17 +175,10 @@ class Observatory {
     this.applyTheme();
     this.placeGens();
     this.bind();
-    // The branch report and existing bookmarks link directly to individual records.
-    const params = new URL(window.location.href).searchParams;
-    const position = Number(params.get('review'));
-    const target = Number.isInteger(position) && position > 0
-      ? Array.from(this.root.byId.values()).filter(n => n.change)[position - 1]
-      : null;
-    const branch = params.get('branch');
     const view = readView(location.hash, this.root.branches);
     if (view) this.openView(view);
     else if (target) this.openPerson(target);
-    else if (this.branchPicker.groups.has(branch)) this.branchPicker.selectOnly(branch);
+    else if (branch) this.branchPicker.selectOnly(branch.id);
     else this.relayout(null, () => this.openingView());
     this.lastView = this.currentViewURL().hash;
     this.trackView = true;
@@ -440,7 +446,7 @@ class Observatory {
     }));
 
     this.state = {
-      nodes: L.nodes, links: L.links, bands, ticks, width: L.width, height: L.height,
+      nodes: L.nodes, links: L.links, bands, ticks, nextParents: L.nextParents, width: L.width, height: L.height,
     };
     this.render();
 
@@ -452,7 +458,6 @@ class Observatory {
       }
     }
     this.tickEls = [...this.ruler.querySelectorAll('.tick')];
-    this.tickKey = null;
     this.tickScale = null;
     if (then) then(); else this.applyCam();
     // Only once the camera has settled, because it decides who is under the
@@ -503,9 +508,12 @@ class Observatory {
 
     this.ruler.innerHTML = s.ticks.map((t, i) => {
       const last = i === s.ticks.length - 1;
-      const label = last ? 'Последнее показанное колено — ' + t.label : 'Свернуть все колена после ' + t.label;
+      const expand = last && s.nextParents.length > 0;
+      let label = 'Свернуть все колена после ' + t.label;
+      if (expand) label = 'Раскрыть ' + (ROMAN[t.depth + 1] || t.depth + 1) + ' колено у показанных князей ' + t.label + ' колена';
+      else if (last) label = 'Колено ' + t.label + ' — нет доступных потомков';
       return `<button type="button" class="tick" style="left:${t.x}px" data-depth="${t.depth}"
-        aria-label="${label}" title="${label}" aria-disabled="${last}">${t.label}</button>`;
+        aria-label="${label}" title="${label}" aria-disabled="${last && !expand}">${t.label}${expand ? '<sup aria-hidden="true">+</sup>' : ''}</button>`;
     }).join('');
 
     const context = s.nodes.filter(n => n.node.context).length;
@@ -641,7 +649,7 @@ class Observatory {
   // colour is treestyle.css's business.
   cardHTML(n) {
     return `<div class="node${n.royal ? ' royal' : ''}${(n.depth - 1) % 2 ? ' band-b' : ''}` +
-      `${n.badge ? ' badged' : ''}${n.partial ? ' partial' : ''}${n.node.context ? ' context' : ''}" data-id="${n.id}" data-branch="${esc(n.node.branch)}"` +
+      `${n.solid ? ' solid' : ''}${n.partial ? ' partial' : ''}${n.node.context ? ' context' : ''}" data-id="${n.id}" data-branch="${esc(n.node.branch)}"` +
       ` aria-label="${esc(n.node.name)}"` +
       ` style="left:${n.x}px;top:${n.ty}px">` +
       `<span class="dot"></span>` +
@@ -657,13 +665,13 @@ class Observatory {
   recard(el, n) {
     const was = el._was;
     el.classList.toggle('context', n.node.context);
+    if (was.solid !== n.solid) el.classList.toggle('solid', n.solid);
     if (was.name !== n.name) el.querySelector('.name').textContent = n.name;
     if (was.x !== n.x || was.ty !== n.ty) {
       el.style.left = n.x + 'px';
       el.style.top = n.ty + 'px';
     }
     if (was.badge !== n.badge) {
-      el.classList.toggle('badged', n.badge);
       if (n.badge) el._badge = el.insertBefore(span('badge', n.count), el._caption);
       else if (el._badge) { el._badge.remove(); el._badge = null; }
     } else if (n.badge && was.count !== n.count) {
@@ -715,20 +723,26 @@ class Observatory {
     });
   }
 
-  // Roman numerals stop being labels once they touch, so drop them by stride.
+  // Keep the last two numbers reachable even at overview zoom: one opens
+  // the next generation, the other folds the one just opened.
   thinTicks() {
     if (!this.tickEls || !this.tickEls.length) return;
-    const xs = this.state.ticks, s = this.cam.s;
-    let last = -1e9;
-    const show = xs.map((t) => {
-      const px = t.x * s;
-      if (px - last < 46) return false;
-      last = px; return true;
+    const s = this.cam.s, gap = 54;
+    const xs = this.state.ticks.map(t => t.x * s);
+    const end = xs.length - 1;
+    if (end > 0 && xs[end] - xs[end - 1] < gap) {
+      const middle = (xs[end] + xs[end - 1]) / 2;
+      xs[end - 1] = middle - gap / 2;
+      xs[end] = middle + gap / 2;
+    }
+    let last = -Infinity;
+    this.tickEls.forEach((tick, i) => {
+      const tail = i >= end - 1;
+      const show = tail || (xs[i] - last >= gap && xs[end - 1] - xs[i] >= gap);
+      if (show) last = xs[i];
+      tick.style.display = show ? '' : 'none';
+      if (tail) tick.style.left = (xs[i] / s) + 'px';
     });
-    const key = show.join('');
-    if (key === this.tickKey) return;
-    this.tickKey = key;
-    this.tickEls.forEach((t, i) => { t.style.display = show[i] ? '' : 'none'; });
   }
 
   // The stage is only measurable once the stylesheet has been applied; until
@@ -787,22 +801,23 @@ class Observatory {
   // set — so that what a click just opened is on screen. When the new
   // generations are too wide for that, the clicked one goes to the left edge
   // and the rest runs off to the right, which is the way the tree reads.
-  reveal(anchorId, fresh) {
-    const anchor = this.shown.get(anchorId);
-    if (!anchor) return;
-    const s = this.cam.s, pad = EDGE, view = this.viewport().w;
-    const left = anchor.x;
-    let right = left;
-    for (const v of fresh) right = Math.max(right, v.x + v.w);
-    if ((right - left) * s > view - pad * 2) {
-      this.cam.x = pad - left * s;
-    } else {
-      // It fits, so move as little as possible to bring the whole of it on.
-      let x = this.cam.x;
-      if (left * s + x < pad) x = pad - left * s;
-      if (right * s + x > view - pad) x = view - pad - right * s;
-      this.cam.x = x;
-    }
+  revealRange(left, right, leftMargin = EDGE) {
+    const minX = leftMargin - left * this.cam.s;
+    const maxX = this.viewport().w - EDGE - right * this.cam.s;
+    this.cam.x = Math.max(minX, Math.min(this.cam.x, maxX));
+  }
+
+  expandLastGeneration() {
+    const parents = this.state.nextParents;
+    const middleY = (this.viewport().h / 2 - this.cam.y) / this.cam.s;
+    const anchor = parents.reduce((nearest, parent) =>
+      Math.abs(parent.y - middleY) < Math.abs(nearest.y - middleY) ? parent : nearest);
+    eng.expandNextGeneration(parents);
+    this.relayout(anchor.id, () => {
+      const previous = this.state.ticks.at(-2);
+      this.revealRange(previous.x, this.state.width, this.menuToggle.offsetWidth + EDGE);
+      this.applyCam();
+    });
   }
 
   zoomTo(scale, cx, cy, queued) {
@@ -930,8 +945,11 @@ class Observatory {
       const tick = e.target.closest('[data-depth]');
       if (!tick || tick.getAttribute('aria-disabled') === 'true') return;
       const depth = Number(tick.dataset.depth);
-      eng.foldAfterGeneration(this.root, depth);
-      this.relayoutAroundView();
+      if (depth === this.state.ticks.at(-1).depth) this.expandLastGeneration();
+      else {
+        eng.foldAfterGeneration(this.root, depth);
+        this.relayoutAroundView();
+      }
       if (e.detail === 0) this.ruler.querySelector('[data-depth="' + depth + '"]')?.focus({preventScroll: true});
     });
     this.undoButton.addEventListener('click', () => this.undo());
@@ -1115,7 +1133,10 @@ class Observatory {
         // A fold leaves nothing new to look at; only an opening moves the
         // camera and lights anything up.
         const fresh = this.state.nodes.filter((v) => !before.has(v.id));
-        if (fresh.length) this.reveal(n.id, fresh);
+        if (fresh.length) {
+          const right = fresh.reduce((x, v) => Math.max(x, v.x + v.w), 0);
+          this.revealRange(this.shown.get(n.id).x, right);
+        }
         this.applyCam();
         // Only the generation that answers the click is lit, not everything
         // under it. A twenty-generation opening puts a thousand glowing nodes
