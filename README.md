@@ -73,21 +73,37 @@ spaces. Life dates may include documented limits such as `не позднее 15
 A dated appearance in an army register gives a bound on the lifespan. The
 note identifies the record. Unknown dates stay empty in the source.
 
-`json_gen.py` reads `source.data` and writes `tree.json`, which is what the
-page loads. Edit the source, run the script, commit both.
+`branches.json` lists the lines in menu order, with each parent before its
+subdivisions. The fourth field of a person can include `branch=ID` at the
+start of a named line. Children inherit that line through linked generations.
+An `unplaced` family needs an explicit attribution when its wider house is
+known. Otherwise it appears under «Ветвь не установлена». The whole-tree view
+includes the early generations and companions. Focusing a named line keeps
+its linked ancestors. `json_gen.py` reads both
+sources and writes the people and the branch catalogue to `tree.json`.
+
+The historical grouping follows the genealogical divisions in the
+[Brockhaus and Efron entry on the Rurikids](https://ru.wikisource.org/wiki/ЭСБЕ/Рюриковичи)
+and [V. V. Astafyev, *Genealogy*, pp. 8–9](https://kpfu.ru/staff_files/F1502925085/UMP_Genealogiya.pdf#page=8).
+The later Drutsk princes have their own entry because their proposed descent
+from the Galician house is disputed. [S. V. Polekhov, *The Heirs of Vytautas*, p. 91](https://resource.history.org.ua/cgi-bin/eiu/history.exe?C21COM=2&I21DBN=ELIB&IMAGE_FILE_DOWNLOAD=0&Image_file_name=book/0013715.pdf&P21DBN=ELIB#page=89)
 
 ## Implemented functions:
 
 - «Collapse», «show everyone» and «fit» buttons. The zoom menu and +/− buttons offer fixed levels including 100%.
 - Dark and light themes, remembered between visits
-- A click opens one generation, alt/shift-click twenty, a double click the whole branch
+- A click folds a person or opens the chosen number of generations (two by default). Alt-click or Shift-click opens up to twenty.
 - A right click hides a person and centers the view on their parent. A flash marks the parent even at the smallest zoom level.
 - Opening a node lights up the children it just revealed, and the wires they hang from, in that same colour, and slides the camera sideways — never zooming — to bring it on screen; when the new generations are too wide to fit, the clicked one goes to the left edge
-- A generation ruler in Roman numerals above the columns, thinned out as you zoom away
+- Click a Roman numeral on the generation ruler to fold every later column. A folded person's name opens their descendants again.
 - The main dynastic line — Рюрик → … → Иван IV Грозный — stays lit at all times; hovering anyone else traces their own line back to Рюрик
 - Hover over a name or hold it on a touchscreen to see the full name, life dates, notes and available sources. A tap outside dismisses the touch tooltip.
 - The desktop «Меню» button in the generation ruler opens and closes the controls. Phones keep the scrollable toolbar.
-- The branch filter hides or restores a branch with an unknown ancestor together with its descendants. It keeps the current zoom and anchors the view to a remaining card.
+- «Ветви» lists historical lines with their colours and inclusive counts. A parent checkbox selects all its subdivisions. «Только эту» opens and fits the selected line, its subdivisions and connecting ancestors. It includes the whole generation that first takes the visible count above 300 and leaves later generations folded. Links such as `?branch=chernigov` open the same overview.
+- Ctrl+Z, ⌘Z or «Отменить» restores the preceding tree view, including filters, manually hidden people and camera position. Repeated undo walks back through the last 100 changes in the current tab. The first reversible change shows a brief keyboard hint.
+- «Скопировать ссылку на этот вид» copies a standalone `#view=1` link. The address also follows changes to the tree. A link restores the branch selection, folds, manual hides, display settings, zoom and centre of the view. Person keys follow the named ancestry so adding unrelated records preserves links.
+- A dashed grey wire leads to an ancestor retained to connect the selection. The start of a family with an unknown parent is labelled on the chart and has no incoming wire. A question mark on the ruler marks a column where every visible person's generation is uncertain. The unknown-ancestor filter can be combined with any selection.
+- When children are hidden, the caption counts the visible direct children against the full set of linked children. The tooltip names children hidden by the filter or by hand. Clicking the parent restores manually hidden children within the selected lines. A folded card's badge counts everyone the fold can reveal.
 - Labels can show full names, omit patronymics, or show given names only. Columns adapt to the selected mode, which is remembered between visits.
 
 ## Functions to be implemented:

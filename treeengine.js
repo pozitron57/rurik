@@ -54,8 +54,10 @@ function lifeDates(b, d) {
 }
 
 export async function loadTree(url) {
-  const raw = await (await fetch(url)).json();
+  const raw = await (await fetch(url, {cache: 'no-cache'})).json();
   const root = adopt(raw, null, 0);
+  root.branches = (raw.branches || [{id: 'uncertain', label: 'Ветвь не установлена'}])
+    .filter(b => b.id !== 'early');
   index(root);
   return root;
 }
@@ -65,6 +67,7 @@ export async function loadTree(url) {
 // stays, and the file holds exactly one: the root everybody hangs from.
 function adopt(src, parent, depth) {
   const birth = dateText(src.birth), death = dateText(src.death);
+  const inherited = parent && !src.standalone ? parent.branch : null;
   const n = {
     id: ++_uid,
     name: src.name || '',
@@ -76,6 +79,7 @@ function adopt(src, parent, depth) {
     unplaced: Boolean(src.unplaced),
     standalone: Boolean(src.standalone || src.unplaced),
     uncertainDepth: Boolean(src.unplaced || (parent && parent.uncertainDepth)),
+    branch: src.branch === 'early' ? null : src.branch || (src.unplaced ? 'uncertain' : inherited),
     change: src.change || '',
     note: src.note || '',
     sources: src.sources || [],
@@ -103,8 +107,13 @@ function adopt(src, parent, depth) {
 // and nothing ever renumbers, so the index is built here and never goes stale.
 function index(root) {
   const byId = new Map();
+  const allBranches = new Map(), placedBranches = new Map();
   const count = (n) => {
     byId.set(n.id, n);
+    if (n.name) {
+      allBranches.set(n.branch, (allBranches.get(n.branch) || 0) + 1);
+      if (!n.uncertainDepth) placedBranches.set(n.branch, (placedBranches.get(n.branch) || 0) + 1);
+    }
     n.total = 0;
     n.descendants = 0;
     for (const k of n.kids) {
@@ -115,18 +124,42 @@ function index(root) {
   };
   count(root);
   root.byId = byId;
+  root.branchCounts = {all: allBranches, placed: placedBranches};
 }
 
-// A documentary gap is a filter on whole branches. Keep the complete index,
-// the user's folds and individually hidden children intact across the switch.
-export function setUnplacedVisible(root, visible) {
+// Project the full tree onto the selected lines. Keep only the ancestors
+// needed to connect matches. An unplaced family cannot justify keeping its
+// speculative ancestors: if its enclosing row disappears, it becomes a
+// separate root, still in its original generation column and without a wire.
+export function setTreeFilter(root, selected, showUnplaced) {
+  const counts = showUnplaced ? root.branchCounts.all : root.branchCounts.placed;
+  const lines = Array.from(counts.keys()).filter(id => id !== null);
+  const includeCommon = selected?.has(null) && (!lines.length || lines.some(id => selected.has(id)));
+  const detached = [];
+  root.detachedThrough = 0;
+  root.matchTotal = 0;
   function update(n) {
-    n.kids = visible ? n.allKids : n.allKids.filter(k => !k.unplaced);
-    n.total = 0;
-    for (const child of n.kids) n.total += 1 + update(child);
-    return n.total;
+    const eligible = n.name && (showUnplaced || !n.uncertainDepth);
+    const matches = eligible && (!selected || (n.branch === null ? includeCommon : selected.has(n.branch)));
+    if (matches) root.matchTotal++;
+    const kids = n.allKids.filter(update);
+    n.included = !n.parent || Boolean(matches) || kids.some(k => !k.standalone);
+    n.context = n.included && !!n.parent && !matches;
+    // Open a connecting path without overwriting the reader's own fold.
+    n.contextOpen = n.context;
+    n.kids = n.included ? kids : [];
+    if (!n.included) detached.push(...kids);
+    if (!n.parent) n.kids.push(...detached);
+    n.total = n.kids.reduce((total, k) => total + 1 + k.total, 0);
+    return n.included;
   }
   update(root);
+  return counts;
+}
+
+// Existing callers that only filter documentary gaps include every line.
+export function setUnplacedVisible(root, visible) {
+  return setTreeFilter(root, null, visible);
 }
 
 export function findByName(root, name) {
@@ -135,52 +168,88 @@ export function findByName(root, name) {
   return f;
 }
 
-function walk(n, fn) {
+function walk(n, fn, children = 'allKids') {
   fn(n);
-  for (const k of n.allKids) walk(k, fn);
+  for (const k of n[children]) walk(k, fn, children);
 }
+
+const isOpen = n => n.open || n.contextOpen;
 
 function shownKids(n) {
-  return n.open ? n.kids.filter(k => !k.hidden) : [];
+  if (!isOpen(n)) return [];
+  return n.kids.filter(k => !k.hidden && (!n.detachedThrough || k.depth <= n.detachedThrough));
 }
 
-// Everybody below n who is not on screen: a folded child takes their whole
-// branch with them, an open one costs one and is descended into.
-function hiddenCount(n) {
-  let c = 0;
-  const stack = [n];
-  while (stack.length) {
-    const m = stack.pop();
-    for (const k of m.kids) {
-      if (!m.open || k.hidden) c += 1 + k.total;
-      else stack.push(k);
+// Count direct kin from the source, including children outside the current
+// projection. A manual hide survives filtering, but counts only once.
+function childVisibility(n) {
+  const filtered = [], manual = [];
+  let total = 0;
+  for (const child of n.allKids) {
+    if (child.standalone) continue;
+    total++;
+    if (child.included === false) filtered.push(child);
+    else if (child.hidden) manual.push(child);
+  }
+  const available = total - filtered.length;
+  const shown = isOpen(n) ? available - manual.length : 0;
+  let caption = '';
+  if ((isOpen(n) || !available) && (filtered.length || manual.length)) {
+    caption = 'показано ' + shown + ' из ' + total;
+  } else if (filtered.length) {
+    caption = 'доступно ' + available + ' из ' + total;
+  }
+  return {total, shown, filtered, manual, caption};
+}
+
+export function expandAll(n) {
+  n.detachedThrough = 0;
+  walk(n, m => { m.open = !m.parent || m.kids.length > 0; m.hidden = false; }, 'kids');
+}
+export function collapseAll(n) { walk(n, m => { m.open = m.contextOpen = m.hidden = false; }, 'kids'); }
+
+export function foldAfterGeneration(root, depth) {
+  walk(root, n => {
+    if (n.depth >= depth) n.open = n.contextOpen = false;
+  }, 'kids');
+  // A family with no known parent can start directly under the invisible
+  // root in a much later column. It has no earlier ancestor we can fold.
+  if (root.kids.some(n => n.depth > depth)) {
+    root.detachedThrough = Math.min(root.detachedThrough || depth, depth);
+  }
+}
+
+export function expandBranchView(root, limit) {
+  expandAll(root);
+  const counts = [];
+  walk(root, n => {
+    if (n.name) counts[n.depth] = (counts[n.depth] || 0) + 1;
+  }, 'kids');
+  let shown = 0;
+  for (let depth = 1; depth < counts.length - 1; depth++) {
+    shown += counts[depth] || 0;
+    if (shown > limit) {
+      foldAfterGeneration(root, depth);
+      break;
     }
   }
-  return c;
 }
 
-// Partial means *some* children are on screen and some are not. Hiding the
-// last visible child is a fold, not a partial view, so it reads as one.
-function isPartial(n) {
-  if (!n.kids.length || !n.open) return false;
-  return n.kids.some(k => k.hidden) && n.kids.some(k => !k.hidden);
-}
-
-export function expandAll(n) { walk(n, m => { m.open = m.allKids.length > 0; m.hidden = false; }); }
-export function collapseAll(n) { walk(n, m => { m.open = false; m.hidden = false; }); }
-
-export function expandDepth(n, gens) {
+export function expandDepth(n, gens, restoreHidden = true) {
   const rec = (m, left) => {
     if (!m.kids.length || left <= 0) return;
     m.open = true;
-    m.kids.forEach(k => { k.hidden = false; rec(k, left - 1); });
+    for (const k of m.kids) {
+      if (restoreHidden) k.hidden = false;
+      if (!k.hidden) rec(k, left - 1);
+    }
   };
   rec(n, gens);
 }
 
 export function toggle(n, gens) {
   if (!n.kids.length) return;
-  if (n.open && !n.kids.some(k => k.hidden)) n.open = false;
+  if (isOpen(n) && !n.kids.some(k => k.hidden)) n.open = n.contextOpen = false;
   else expandDepth(n, gens || 1);
 }
 
@@ -352,25 +421,21 @@ export function layout(root, o) {
 
   const colW = [];
   for (const n of vis) {
-    const partial = isPartial(n);
-    const hidden = n.kids.length ? hiddenCount(n) : 0;
-    // A partly-shown node says so in words underneath; a fully folded one
-    // carries the count of everything it hides. Never both.
-    const showBadge = n.kids.length > 0 && (!n.open || !shownKids(n).length);
-    n._partial = partial;
-    n._count = hidden;
+    const children = childVisibility(n);
+    const showBadge = n.kids.length > 0 && (!isOpen(n) || !shownKids(n).length);
+    n._children = children;
     n._badge = showBadge;
-    n._caption = partial
-      ? 'показано ' + shownKids(n).length + ' из ' + n.kids.length
-      : '';
+    n._caption = [children.caption, n.unplaced && 'предок не установлен · колено условно']
+      .filter(Boolean).join(' · ');
     // Measured in the face it is drawn in, which is not one face: the main
     // line is set heavier than everybody else, and the badge is the only
     // thing on a card set in the mono. `badgePad` is what the badge costs
     // besides its digits — the flex gap before it and its own padding.
     const nameFont = o.main && o.main.has(n.id) && o.mainFont ? o.mainFont : o.font;
-    let w = measure(n.labels[o.nameMode || 'full'], nameFont) + padX * 2 +
-      (showBadge ? o.badgePad + measure(String(hidden), o.badgeFont || nameFont) : 0);
-    if (partial && o.captionFont) {
+    n.labelWidth = Math.round(measure(n.labels[o.nameMode || 'full'], nameFont) + padX * 2 +
+      (showBadge ? o.badgePad + measure(String(n.total), o.badgeFont || nameFont) : 0));
+    let w = n.labelWidth;
+    if (n._caption && o.captionFont) {
       w = Math.max(w, measure(n._caption, o.captionFont) + padX * 2);
     }
     n.w = Math.round(w);
@@ -379,7 +444,7 @@ export function layout(root, o) {
   }
   const colX = [];
   let acc = 0;
-  for (let d = 0; d < colW.length; d++) { colX[d] = acc; acc += (colW[d] || 0) + gapX; }
+  colW.forEach((w, d) => { colX[d] = acc; acc += w + gapX; });
   const width = Math.max(acc - gapX, 1);
 
   tidy(root, rowH, o.famGap == null ? 1.6 : o.famGap);
@@ -392,7 +457,7 @@ export function layout(root, o) {
     col.sort((a, b) => a.y - b.y);
     for (let i = 1; i < col.length; i++) {
       // A caption hangs below its own row, so the row under it needs the extra.
-      const need = rowH + (col[i - 1]._partial ? (o.captionH || 0) : 0);
+      const need = rowH + (col[i - 1]._caption ? (o.captionH || 0) : 0);
       if (col[i].y - col[i - 1].y < need) col[i].y = col[i - 1].y + need;
     }
   }
@@ -402,8 +467,9 @@ export function layout(root, o) {
     return {
       id: n.id, node: n, name: n.labels[o.nameMode || 'full'], depth: n.depth,
       x: colX[d], y: Math.round(n.y), w: n.w, colW: colW[d],
-      open: n.open, leaf: n.kids.length === 0,
-      badge: n._badge, count: n._count, partial: n._partial, caption: n._caption,
+      open: isOpen(n), leaf: n.kids.length === 0,
+      badge: n._badge, count: n.total, partial: n._children.shown > 0 && n._children.shown < n._children.total,
+      children: n._children, caption: n._caption,
       years: n.years,
     };
   });
@@ -416,14 +482,17 @@ export function layout(root, o) {
     if (!p || !c) continue;
     const sx = p.x + p.w, sy = p.y, ex = c.x, ey = c.y;
     const mx = sx + (ex - sx) * 0.5;
+    // A wide caption sits below the wire. Start at the end of the name
+    // and clear the caption horizontally before bending towards the child.
+    const start = `M${p.x + p.node.labelWidth},${sy}` + (p.node.labelWidth < p.w ? `H${sx}` : '');
     let d;
-    if (sy === ey) d = `M${sx},${sy}H${ex}`;
+    if (sy === ey) d = start + `H${ex}`;
     else if (o.ortho) {
       const g = ey > sy ? 1 : -1;
       const r = Math.min(7, Math.abs(ey - sy) / 2, Math.max(1, (mx - sx)), Math.max(1, (ex - mx)));
-      d = `M${sx},${sy}H${mx - r}Q${mx},${sy} ${mx},${sy + g * r}V${ey - g * r}Q${mx},${ey} ${mx + r},${ey}H${ex}`;
-    } else d = `M${sx},${sy}C${mx},${sy} ${mx},${ey} ${ex},${ey}`;
-    links.push({ id: n.id, from: p.id, d });
+      d = start + `H${mx - r}Q${mx},${sy} ${mx},${sy + g * r}V${ey - g * r}Q${mx},${ey} ${mx + r},${ey}H${ex}`;
+    } else d = start + `C${mx},${sy} ${mx},${ey} ${ex},${ey}`;
+    links.push({ id: n.id, from: p.id, branch: n.branch, context: n.context, d });
   }
 
   let maxY = 0;

@@ -21,19 +21,20 @@
   <script>
   (function () {
     try {
-      var t = localStorage.getItem('rurik-theme');
+      var view = new URLSearchParams(location.hash.slice(1));
+      var t = view.get('view') === '1' ? (view.get('theme') || 'light') : localStorage.getItem('rurik-theme');
       if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
     } catch (e) {}
   })();
   </script>
 
-  <link href="treestyle.css" rel="stylesheet" type="text/css">
+  <link href="treestyle.css?v=generation-folds-1" rel="stylesheet" type="text/css">
   <!-- Both weights: 400 is the chrome, and 500 is the badge on a folded
        branch, whose width the column widths are measured from. -->
   <link rel="preload" href="jetbrainsmono-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="jetbrainsmono-500.woff2" as="font" type="font/woff2" crossorigin>
 
-  <script type="module" src="tree.js"></script>
+  <script type="module" src="tree.js?v=generation-folds-1"></script>
 </head>
 
 <body>
@@ -63,9 +64,15 @@
   <div id="cam">
     <div id="cards"></div>
   </div>
+  <div id="empty-tree" class="panel" hidden>
+    <p>Нет людей для выбранных ветвей</p>
+    <button type="button" class="btn" id="restore-branches">Показать все ветви</button>
+  </div>
+  <div id="context-key" class="panel" hidden><span aria-hidden="true"></span>Предки вне выбранных ветвей</div>
+  <div id="share-notice" class="panel" role="status"></div>
 
   <div id="strip">
-    <div id="ruler"></div>
+    <div id="ruler" role="group" aria-label="Колена древа"></div>
     <button id="menu-toggle" type="button" aria-expanded="false" aria-controls="tree-menu">
       <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2 4h12M2 8h12M2 12h12"/></svg>
       Меню
@@ -78,7 +85,40 @@
        that scroller. On a wider screen .bar-scroll is display:contents and the
        buttons are plain children of the panel. -->
   <div id="toolbar" class="panel">
+    <button class="btn" id="btn-branches" type="button" aria-controls="branch-panel" aria-expanded="false">
+      <span class="branch-symbol" aria-hidden="true"></span>Ветви
+      <span id="branch-selection"></span><span class="disclosure-mark" aria-hidden="true"></span>
+    </button>
+    <section id="branch-panel" aria-label="Выбор ветвей" hidden>
+      <div class="branch-head">
+        <label><input type="checkbox" id="branches-all" checked> Всё древо <span id="branch-total" class="branch-count"></span></label>
+        <button type="button" class="btn" id="close-branches">Готово</button>
+      </div>
+      <p class="branch-guide">Галочками можно выбрать несколько ветвей. «Только эту» раскроет ветвь с предками и уместит её на экране. Когда показано больше 300 человек, следующие колена останутся свёрнутыми.</p>
+      <div id="branch-options" role="group" aria-label="Исторические ветви"></div>
+      <details class="branch-help">
+        <summary>Как выделены ветви</summary>
+        <p>В скобках — число людей в ветви вместе с её младшими линиями. Стрелка рядом с названием открывает их список. Кнопка «Раскрыть выбранное» разворачивает все колена отмеченных ветвей. Нажмите номер колена над древом, чтобы свернуть все последующие.</p>
+        <p>Серый пунктир ведёт через известных предков за пределами выбора. Если связь с предками неизвестна, линия начинается отдельно. Колено у такой семьи условное. На шкале стоит «?», когда это относится ко всем видимым именам в колонке.</p>
+        <p>Кнопка «Скрыть ветви с неустановленным предком» убирает такие семьи из древа и из чисел в скобках.</p>
+        <p>Названия следуют российской генеалогической традиции. Цвета подобраны для этой схемы.
+          <a href="https://ru.wikisource.org/wiki/ЭСБЕ/Рюриковичи" target="_blank" rel="noopener">ЭСБЕ, «Рюриковичи»</a> ·
+          <a href="https://kpfu.ru/staff_files/F1502925085/UMP_Genealogiya.pdf#page=8" target="_blank" rel="noopener">В. В. Астафьев, «Генеалогия», с. 8–9</a></p>
+        <p>Поздние Друцкие выделены отдельно. Их связь с галицко-волынским домом спорна.
+          <a href="https://resource.history.org.ua/cgi-bin/eiu/history.exe?C21COM=2&amp;I21DBN=ELIB&amp;IMAGE_FILE_DOWNLOAD=0&amp;Image_file_name=book/0013715.pdf&amp;P21DBN=ELIB#page=89" target="_blank" rel="noopener">С. В. Полехов, «Наследники Витовта», с. 91</a></p>
+        <p>Оболенские помещены среди Ольговичей по родословной традиции. Исследователи спорят о происхождении Константина Оболенского от Михаила Черниговского.
+          <a href="https://etalpykla.lituanistika.lt/object/LT-LDB-0001%3AJ.04~2010~1367170397719/J.04~2010~1367170397719.pdf" target="_blank" rel="noopener">О. И. Хоруженко, «Первая литовщина» в летописной статье 1368 г., с. 35–36</a></p>
+      </details>
+    </section>
+    <template id="branch-option">
+      <div class="branch-row">
+        <button type="button" class="branch-fold" aria-expanded="false"><span class="disclosure-mark" aria-hidden="true"></span></button>
+        <label><input type="checkbox" checked><span class="branch-swatch" aria-hidden="true"></span><span class="branch-name"></span> <span class="branch-count"></span></label>
+        <button type="button" class="branch-only">Только эту</button>
+      </div>
+    </template>
     <div class="bar-scroll">
+      <button class="btn" id="btn-share" type="button" aria-label="Скопировать ссылку на этот вид" title="Скопировать ссылку на этот вид">Скопировать ссылку<span class="wide-only">&nbsp;на этот вид</span></button>
       <button class="btn" id="btn-collapse" type="button">СВЕРНУТЬ</button>
       <button class="btn" id="btn-expand" type="button">РАСКРЫТЬ ВСЁ</button>
       <button class="btn" id="btn-unplaced" type="button">Скрыть ветви с неустановленным предком</button>
@@ -91,6 +131,7 @@
       </label>
       <span class="sep"></span>
       <button class="btn" id="btn-fit" type="button">УМЕСТИТЬ</button>
+      <button class="btn" id="btn-undo" type="button" aria-keyshortcuts="Control+Z Meta+Z" disabled>Отменить</button>
       <span class="sep"></span>
       <button class="btn" id="btn-theme" type="button" title="Переключить светлую и тёмную тему">
         <svg class="theme-icon icon-moon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.6 10.3A6.1 6.1 0 0 1 5.7 2.4a6.1 6.1 0 1 0 7.9 7.9z"/></svg>
@@ -100,7 +141,7 @@
       <span class="sep"></span>
       <a class="btn" href="/blog/rurik-pedigree/" title="Об авторах, истории создания, планах и обратной связи">О<span class="wide-only">&nbsp;СТРАНИЦЕ</span></a>
       <span class="sep"></span>
-      <span class="readout" title="Число раскрытых карточек из общего числа с учётом фильтра ветвей">ПОКАЗАНО <span id="shown-n">0</span> / <span id="shown-all">0</span></span>
+      <span class="readout" title="Число раскрытых карточек выбранных ветвей">ПОКАЗАНО <span id="shown-n">0</span> / <span id="shown-all">0</span><span id="shown-context"></span></span>
     </div>
   </div>
 
@@ -114,14 +155,16 @@
 
   <div id="hint" class="panel">
     <span id="gens-ctl"><span class="wide-only">КЛИК — </span><span class="gens-wrap"><button type="button" id="gens" class="gens-btn" aria-haspopup="listbox" aria-expanded="false" title="Сколько колен раскрывать по щелчку. Колесо мыши над списком тоже меняет число."><span id="gens-val">2</span><svg class="caret" viewBox="0 0 10 6" aria-hidden="true" focusable="false"><path d="M0 0h10L5 6z"/></svg></button><ul id="gens-list" class="panel" role="listbox" hidden></ul></span> <span id="gens-word">КОЛЕНА</span></span><span class="mouse-only"> · SHIFT — ВЕТВЬ</span><br class="mouse-only">
-    <span class="mouse-only">ПРАВЫЙ КЛИК — СПРЯТАТЬ · КОЛЕСО — МАСШТАБ</span>
+    <span class="mouse-only">ПРАВЫЙ КЛИК — СПРЯТАТЬ · КОЛЕСО — МАСШТАБ<br>КЛИК ПО НОМЕРУ КОЛЕНА — СВЕРНУТЬ СЛЕДУЮЩИЕ</span>
   </div>
 
   </div>
 
   <div id="tip" role="tooltip" aria-hidden="true">
     <div id="tip-name"></div>
+    <div id="tip-branch"></div>
     <div id="tip-years"></div>
+    <div id="tip-children"></div>
     <div id="tip-note"></div>
     <div id="tip-relative"></div>
     <div id="tip-meta"></div>
@@ -129,6 +172,14 @@
   </div>
 
 </div>
+
+<dialog id="share-fallback" class="panel" aria-labelledby="share-label">
+  <form method="dialog">
+    <label id="share-label" for="share-url">Скопируйте ссылку на этот вид</label>
+    <input id="share-url" type="text" readonly autofocus spellcheck="false">
+    <button class="btn" type="submit">Готово</button>
+  </form>
+</dialog>
 
 </body>
 </html>

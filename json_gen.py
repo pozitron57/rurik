@@ -19,6 +19,8 @@ at all:
 The optional flags are space-separated. `standalone` positions a companion
 without a parent line. `unplaced` does the same for a branch of unknown
 parentage and generation. `added` and `corrected` mark entries for review.
+The optional `branch=ID` flag assigns a line from branches.json. Linked
+children inherit it. A detached family needs its own attribution.
 
 Lines starting with `#` are ignored, which is how the disputed branches at the
 foot of the file are kept without being drawn.
@@ -34,6 +36,7 @@ Edit source.data, run this, commit both.
 """
 
 import json
+from pathlib import Path
 
 SOURCE = 'source.data'
 DEST = 'tree.json'
@@ -41,7 +44,9 @@ INDENT = 4                 # spaces per generation
 SPACER = 'invisible'       # a row standing in for nobody
 
 
-def parse(path):
+def parse(path, branch_ids=None):
+    if branch_ids is None:
+        branch_ids = {b['id'] for b in read_branches()}
     root = None
     # The last person seen at each depth. A line at depth d is a child of
     # whoever currently sits at depth d - 1.
@@ -61,6 +66,11 @@ def parse(path):
             fields = [field.strip() for field in line.split('|', 5)]
             name, birth, death, flags, note, sources = (fields + [''] * 5)[:6]
             flags = set(flags.split())
+            branch_flags = {f for f in flags if f.startswith('branch=')}
+            branch = next(iter(branch_flags)).partition('=')[2] if branch_flags else None
+            if len(branch_flags) > 1 or (branch is not None and branch not in branch_ids):
+                raise SystemExit(f'{path}:{number}: invalid branch {branch_flags}')
+            flags -= branch_flags
             if flags - {'standalone', 'unplaced', 'added', 'corrected'} or {'added', 'corrected'} <= flags:
                 raise SystemExit(f'{path}:{number}: invalid flags {flags}')
 
@@ -69,6 +79,8 @@ def parse(path):
                 'birth': birth,
                 'death': death,
             }
+            if branch is not None:
+                person['branch'] = branch
             for flag in flags & {'standalone', 'unplaced'}:
                 person[flag] = True
             for flag in flags & {'added', 'corrected'}:
@@ -91,7 +103,20 @@ def parse(path):
     return root
 
 
+def read_branches():
+    with Path(__file__).with_name('branches.json').open(encoding='utf-8') as source:
+        catalog = json.load(source)
+    seen = set()
+    for branch in catalog:
+        if branch['id'] in seen or ('parent' in branch and branch['parent'] not in seen):
+            raise SystemExit(f"branches.json: duplicate ID or unknown parent for {branch['id']}")
+        seen.add(branch['id'])
+    return catalog
+
+
 if __name__ == '__main__':
-    tree = parse(SOURCE)
+    branches = read_branches()
+    tree = parse(SOURCE, {b['id'] for b in branches})
+    tree['branches'] = branches
     with open(DEST, 'w', encoding='utf-8') as dest:
         json.dump(tree, dest, sort_keys=True, indent=None, ensure_ascii=False)

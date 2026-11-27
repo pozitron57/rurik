@@ -7,14 +7,17 @@
 // what is genuinely its own. Colour is not: it goes out as classes, and
 // treestyle.css turns them into paint.
 
-import * as eng from './treeengine.js';
+import * as eng from './treeengine.js?v=generation-folds-1';
+import { BranchPicker } from './branchpicker.js?v=generation-folds-1';
+import { indexViewKeys, readView, restoreCamera, restoreCards, viewURL } from './viewlink.js?v=generation-folds-1';
 
 const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII',
   'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX', 'XXI', 'XXII', 'XXIII', 'XXIV'];
 
-// Twenty is both the longest run the picker offers and what shift-click opens,
-// and no branch of the dynasty is deeper than that.
+// Shift-click uses the largest step available in the picker.
 const MAX_GENS = 20;
+const BRANCH_PREVIEW_LIMIT = 300;
+const UNDO_LIMIT = 100;
 const ZOOM_LEVELS = [0.03, 0.05, 0.1, 0.15, 0.25, 0.33, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
 const generations = (n) => {
@@ -72,7 +75,11 @@ class Observatory {
     this.toolbar = document.getElementById('toolbar');
     this.menu = document.getElementById('tree-menu');
     this.menuToggle = document.getElementById('menu-toggle');
-    this.branchButton = document.getElementById('btn-unplaced');
+    this.undoButton = document.getElementById('btn-undo');
+    this.undoViews = [];
+    this.undoKeys = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? '⌘Z' : 'Ctrl+Z';
+    this.undoButton.title = 'Отменить последнее действие (' + this.undoKeys + ')';
+    this.unplacedButton = document.getElementById('btn-unplaced');
     this.nameMode = document.getElementById('name-mode');
     this.showUnplaced = true;
     this.hintPanel = document.getElementById('hint');
@@ -93,7 +100,7 @@ class Observatory {
     this.ROW_BASE = 21;
     this.ROW_MIN = 16;
     this.opts = {
-      rowH: 21, gapX: 50, padX: 8, famGap: 1.35, captionH: 10,
+      rowH: 21, gapX: 50, padX: 8, famGap: 1.35, captionH: 12,
       // Every face here is one a card is really drawn in, and the sizes and
       // weights match treestyle.css exactly. That is the whole point: a name
       // measured at 500 and drawn at 600 comes out wider than the column it
@@ -102,7 +109,7 @@ class Observatory {
       badgePad: 14,
       font: '500 12px Helvetica, Arial, sans-serif',
       mainFont: '600 12px Helvetica, Arial, sans-serif',
-      captionFont: '400 9px Helvetica, Arial, sans-serif',
+      captionFont: '400 10px Helvetica, Arial, sans-serif',
       badgeFont: '500 10px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
     };
     this.hi = [];
@@ -121,7 +128,10 @@ class Observatory {
   }
 
   async start() {
-    this.root = await eng.loadTree('tree.json');
+    this.root = await eng.loadTree('tree.json?v=generation-folds-1');
+    indexViewKeys(this.root);
+    this.branchPicker = new BranchPicker(this.root.branches, (id, solo) => this.applyBranchFilter(id, solo));
+    this.filterBranches();
     this.root.open = true;
     this.root.kids.forEach((k) => eng.expandDepth(k, 4));
     // The main dynastic line stays lit at all times: Рюрик → … → Иван IV Грозный.
@@ -153,12 +163,19 @@ class Observatory {
     this.placeGens();
     this.bind();
     // The branch report and existing bookmarks link directly to individual records.
-    const position = Number(new URL(window.location.href).searchParams.get('review'));
+    const params = new URL(window.location.href).searchParams;
+    const position = Number(params.get('review'));
     const target = Number.isInteger(position) && position > 0
       ? Array.from(this.root.byId.values()).filter(n => n.change)[position - 1]
       : null;
-    if (target) this.openPerson(target);
+    const branch = params.get('branch');
+    const view = readView(location.hash, this.root.branches);
+    if (view) this.openView(view);
+    else if (target) this.openPerson(target);
+    else if (this.branchPicker.groups.has(branch)) this.branchPicker.selectOnly(branch);
     else this.relayout(null, () => this.openingView());
+    this.lastView = this.currentViewURL().hash;
+    this.trackView = true;
   }
 
   openPerson(target) {
@@ -171,17 +188,167 @@ class Observatory {
     });
   }
 
-  toggleBranches() {
-    this.showUnplaced = !this.showUnplaced;
-    eng.setUnplacedVisible(this.root, this.showUnplaced);
-    this.branchButton.textContent = (this.showUnplaced ? 'Скрыть' : 'Показать') + ' ветви с неустановленным предком';
-    this.relayoutAroundView();
+  filterBranches() {
+    const counts = eng.setTreeFilter(this.root, this.branchPicker.selected, this.showUnplaced);
+    this.branchPicker.update(counts, this.root.matchTotal);
+    this.unplacedButton.textContent = (this.showUnplaced ? 'Скрыть' : 'Показать') + ' ветви с неустановленным предком';
+  }
+
+  applyBranchFilter(focusId, solo = false) {
+    this.filterBranches();
+    if (solo) {
+      eng.expandBranchView(this.root, BRANCH_PREVIEW_LIMIT);
+      this.setMenu(false);
+      this.relayout(null, () => this.fit());
+      return;
+    }
+    const founder = focusId && Array.from(this.root.byId.values()).find(n =>
+      n.name && n.included && !n.context && n.branch === focusId);
+    if (!founder) { this.relayoutAroundView(); return; }
+
+    // Keep a manual hide even when its branch is chosen on an empty tree.
+    // The parent of the first hidden person is where the reader can reopen it.
+    let focus = founder;
+    for (let n = founder; n?.included; n = n.parent) {
+      if (n.hidden && n.parent?.included) focus = n.parent;
+      if (n !== founder && !n.context) n.open = true;
+    }
+    eng.expandDepth(founder, 2, false);
+    this.relayout(null, () => {
+      const node = this.shown.get(focus.id);
+      const {w, h} = this.viewport();
+      const left = this.menu.classList.contains('menu-open') ? this.menu.getBoundingClientRect().right : 0;
+      const room = w - left - 2 * EDGE;
+      this.cam.s = Math.min(Math.max(this.cam.s, 0.9), room / node.w);
+      this.cam.x = left + EDGE + (room - node.w * this.cam.s) * .2 - node.x * this.cam.s;
+      this.cam.y = h / 2 - node.y * this.cam.s;
+      this.applyCam();
+    });
   }
 
   setMenu(open) {
     this.menu.classList.toggle('menu-open', open);
     this.menuToggle.setAttribute('aria-expanded', String(open));
-    if (!open && this.gensOpen) this.closeGens();
+    if (!open) {
+      if (this.gensOpen) this.closeGens();
+      this.branchPicker.setOpen(false);
+    }
+  }
+
+  openView(view) {
+    this.setMenu(false);
+    this.hideTip();
+    const picker = this.branchPicker;
+    picker.selected = view.selected;
+    for (const group of picker.groups.values()) {
+      if (!group.fold.hidden) picker.disclose(group, view.groups.has(group.id));
+    }
+    this.showUnplaced = view.showUnplaced;
+    this.filterBranches();
+    restoreCards(this.root, view);
+    this.nameMode.value = Array.from(this.nameMode.options).some(o => o.value === view.nameMode) ? view.nameMode : 'full';
+    this.opts.nameMode = this.nameMode.value;
+    this.setGens(view.gens, true);
+    this.themeName = view.theme;
+    this.applyTheme();
+    this.relayout(null, () => {
+      const camera = restoreCamera(view.camera, this.state.nodes, this.viewport(), ZOOM_LEVELS[0], ZOOM_LEVELS.at(-1));
+      if (camera) { this.cam = camera; this.applyCam(); }
+      else this.openingView();
+    });
+  }
+
+  currentViewURL() {
+    const picker = this.branchPicker;
+    const groups = Array.from(picker.groups.values()).filter(g => !g.fold.hidden && !g.children.hidden);
+    return viewURL(location.href, this.root, {
+      selected: picker.selected, groups: groups.map(g => g.id), showUnplaced: this.showUnplaced,
+      nameMode: this.nameMode.value, theme: this.themeName, gens: this.gens,
+    }, this.state.nodes, this.cam, this.viewport());
+  }
+
+  updateViewURL(remember = true) {
+    clearTimeout(this.viewTimer);
+    this.viewTimer = 0;
+    this.pendingUndo = null;
+    const url = this.currentViewURL();
+    if (remember && this.lastView && this.lastView !== url.hash) {
+      this.undoViews.push(this.lastView);
+      if (this.undoViews.length > UNDO_LIMIT) this.undoViews.shift();
+      this.undoButton.disabled = false;
+      this.showUndoHint();
+    }
+    this.lastView = url.hash;
+    if (url.href !== location.href) {
+      try { history.replaceState(history.state, '', url); } catch { /* The copy button also works in an embedded page. */ }
+    }
+    return url.href;
+  }
+
+  syncViewURL(defer = false, remember = true) {
+    if (!this.trackView) return;
+    if (defer) {
+      // Coalesce a drag, pinch or wheel burst into one undo step. Resizes
+      // use the same URL refresh but do not add a step of their own.
+      this.pendingUndo = this.pendingUndo || remember;
+      clearTimeout(this.viewTimer);
+      if (!this.gestureActive) this.viewTimer = setTimeout(() => this.finishCameraMove(), 350);
+    } else this.updateViewURL(remember);
+  }
+
+  finishCameraMove() {
+    if (this.camFrame) this.applyCam();
+    else if (this.pendingUndo != null) this.updateViewURL(this.pendingUndo);
+  }
+
+  undo() {
+    this.finishCameraMove();
+    const hash = this.undoViews.pop();
+    if (!hash) return;
+    const view = readView(hash, this.root.branches);
+    // A shared link may override local preferences for this visit. Write
+    // back only a preference the reader actually changed and then undid.
+    try {
+      if (this.themeName !== view.theme) localStorage.setItem('rurik-theme', view.theme);
+      if (this.gens !== view.gens) localStorage.setItem('rurik-gens', String(view.gens));
+      if (this.nameMode.value !== view.nameMode) localStorage.setItem('rurik-name-mode', view.nameMode);
+    } catch {}
+    this.trackView = false;
+    this.openView(view);
+    this.trackView = true;
+    this.updateViewURL(false);
+    this.undoButton.disabled = !this.undoViews.length;
+  }
+
+  showNotice(message, duration) {
+    const notice = document.getElementById('share-notice');
+    notice.textContent = message;
+    clearTimeout(this.noticeTimer);
+    this.noticeTimer = setTimeout(() => { notice.textContent = ''; }, duration);
+  }
+
+  showUndoHint() {
+    if (this.undoHintSeen) return;
+    this.undoHintSeen = true;
+    try {
+      if (localStorage.getItem('rurik-undo-hint-seen')) return;
+      localStorage.setItem('rurik-undo-hint-seen', '1');
+    } catch {}
+    this.showNotice('Отменить действие — ' + this.undoKeys, 2400);
+  }
+
+  async copyView() {
+    const href = this.updateViewURL();
+    try {
+      await navigator.clipboard.writeText(href);
+      this.showNotice('Ссылка на этот вид скопирована', 2800);
+    } catch {
+      const field = document.getElementById('share-url');
+      field.value = href;
+      document.getElementById('share-fallback').showModal();
+      field.focus();
+      field.select();
+    }
   }
 
   // ---- layout ----------------------------------------------------------
@@ -210,21 +377,32 @@ class Observatory {
     const { w, h } = this.viewport();
     const { x, y, s } = this.cam;
     const cx = (w / 2 - x) / s, cy = (h / 2 - y) / s;
-    let anchor = null, inView = false, nearest = Infinity;
-    for (const n of this.state.nodes) {
-      if (!this.showUnplaced && n.node.uncertainDepth) continue;
-      const dx = Math.max(n.x - cx, cx - (n.x + n.w), 0);
-      const dy = Math.abs(n.y - cy);
-      const visible = dx * s <= w / 2 && dy * s <= h / 2;
-      const distance = dx * dx + dy * dy;
-      if (inView && !visible) continue;
-      if (visible === inView && distance >= nearest) continue;
-      anchor = n;
-      inView = visible;
-      nearest = distance;
-    }
-    if (anchor && !inView) this.relayout(null, () => this.centerOn(this.shown.get(anchor.id)));
-    else this.relayout(anchor?.id);
+    const before = this.state.nodes;
+    this.relayout(null, () => {
+      let anchor = null, inView = false, nearest = Infinity;
+      for (const n of before) {
+        if (!this.shown.has(n.id)) continue;
+        const dx = Math.max(n.x - cx, cx - (n.x + n.w), 0);
+        const dy = Math.abs(n.y - cy);
+        const visible = dx * s <= w / 2 && dy * s <= h / 2;
+        const distance = dx * dx + dy * dy;
+        if (inView && !visible || visible === inView && distance >= nearest) continue;
+        anchor = n;
+        inView = visible;
+        nearest = distance;
+      }
+      if (!anchor && this.state.nodes.length) {
+        this.centerOn(this.state.nodes.find(n => !n.node.context) || this.state.nodes[0]);
+        return;
+      }
+      if (anchor) {
+        const now = this.shown.get(anchor.id);
+        if (!inView) { this.centerOn(now); return; }
+        this.cam.x += (anchor.x - now.x) * s;
+        this.cam.y += (anchor.y - now.y) * s;
+      }
+      this.applyCam();
+    });
   }
 
   relayout(anchorId, then) {
@@ -255,8 +433,10 @@ class Observatory {
     (L.colX || []).forEach((x, i) => {
       if (i % 2) bands.push({ x: x - g / 2, w: (L.colW[i] || 0) + g, h: L.height + 56 });
     });
-    const ticks = (L.colX || []).map((x, i) => ({
-      x: x + (L.colW[i] || 0) / 2, label: ROMAN[i + 1] || String(i + 1),
+    const linkedDepths = new Set(L.nodes.filter(n => !n.node.uncertainDepth).map(n => n.depth));
+    const ticks = L.colX.flatMap((x, i) => ({
+      depth: i + 1, x: x + (L.colW[i] || 0) / 2,
+      label: (ROMAN[i + 1] || String(i + 1)) + (linkedDepths.has(i + 1) ? '' : '?'),
     }));
 
     this.state = {
@@ -321,12 +501,20 @@ class Observatory {
     this.cullBounds = null;
     this.cullScale = null;
 
-    this.ruler.innerHTML = s.ticks.map((t) =>
-      `<span class="tick" style="left:${t.x}px">${t.label}</span>`).join('');
+    this.ruler.innerHTML = s.ticks.map((t, i) => {
+      const last = i === s.ticks.length - 1;
+      const label = last ? 'Последнее показанное колено — ' + t.label : 'Свернуть все колена после ' + t.label;
+      return `<button type="button" class="tick" style="left:${t.x}px" data-depth="${t.depth}"
+        aria-label="${label}" title="${label}" aria-disabled="${last}">${t.label}</button>`;
+    }).join('');
 
-    this.shownN.textContent = s.nodes.length;
-    // root.total counts everyone below the synthetic root, which is everyone.
-    this.shownAll.textContent = this.root.total;
+    const context = s.nodes.filter(n => n.node.context).length;
+    this.shownN.textContent = s.nodes.length - context;
+    this.shownAll.textContent = this.root.matchTotal;
+    document.getElementById('shown-context').textContent = context ? ' · предков ' + context : '';
+    document.getElementById('context-key').hidden = !s.links.some(l => l.context);
+    document.getElementById('btn-expand').textContent = this.branchPicker.all.checked ? 'РАСКРЫТЬ ВСЁ' : 'РАСКРЫТЬ ВЫБРАННОЕ';
+    document.getElementById('empty-tree').hidden = this.root.matchTotal > 0;
   }
 
   // A fully-open tree is more than five thousand tree-pixels wide. At fit it
@@ -381,7 +569,7 @@ class Observatory {
     };
     for (const n of s.nodes) {
       const visible = n.x + n.w + 20 >= bounds.left && n.x - 20 <= bounds.right &&
-        n.ty + (n.partial ? 46 : 38) >= bounds.top && n.ty - 20 <= bounds.bottom;
+        n.ty + (n.caption ? 46 : 38) >= bounds.top && n.ty - 20 <= bounds.bottom;
       this.setCulled(this.painted.get(n.id), !visible);
     }
 
@@ -403,7 +591,7 @@ class Observatory {
 
   paintWires(links) {
     this.wires.innerHTML = links.map((l) =>
-      `<path d="${l.d}" data-link="${l.id}"${l.royal ? ' class="royal"' : ''}></path>`).join('');
+      `<path d="${l.d}" data-link="${l.id}" data-branch="${esc(l.branch)}" class="${l.royal ? 'royal' : ''}${l.context ? ' context' : ''}"></path>`).join('');
   }
 
   // ---- cards -----------------------------------------------------------
@@ -433,10 +621,8 @@ class Observatory {
       for (const el of tpl.content.children) {
         const n = fresh[i++];
         el._was = n;
-        // A card carries at most one of the two, and the layout guarantees
-        // never both, so whichever it has is its last child.
-        el._badge = n.badge ? el.lastElementChild : null;
-        el._caption = n.partial ? el.lastElementChild : null;
+        el._badge = n.badge ? el.querySelector('.badge') : null;
+        el._caption = n.caption ? el.lastElementChild : null;
         live.set(n.id, el);
       }
       this.cards.appendChild(tpl.content);
@@ -455,13 +641,13 @@ class Observatory {
   // colour is treestyle.css's business.
   cardHTML(n) {
     return `<div class="node${n.royal ? ' royal' : ''}${(n.depth - 1) % 2 ? ' band-b' : ''}` +
-      `${n.badge ? ' badged' : ''}${n.partial ? ' partial' : ''}" data-id="${n.id}"` +
+      `${n.badge ? ' badged' : ''}${n.partial ? ' partial' : ''}${n.node.context ? ' context' : ''}" data-id="${n.id}" data-branch="${esc(n.node.branch)}"` +
       ` aria-label="${esc(n.node.name)}"` +
       ` style="left:${n.x}px;top:${n.ty}px">` +
       `<span class="dot"></span>` +
       `<span class="name">${esc(n.name)}</span>` +
       (n.badge ? `<span class="badge">${n.count}</span>` : '') +
-      (n.partial ? `<span class="caption">${esc(n.caption)}</span>` : '') +
+      (n.caption ? `<span class="caption">${esc(n.caption)}</span>` : '') +
     `</div>`;
   }
 
@@ -470,6 +656,7 @@ class Observatory {
   // the position and what the mark has to say.
   recard(el, n) {
     const was = el._was;
+    el.classList.toggle('context', n.node.context);
     if (was.name !== n.name) el.querySelector('.name').textContent = n.name;
     if (was.x !== n.x || was.ty !== n.ty) {
       el.style.left = n.x + 'px';
@@ -477,39 +664,34 @@ class Observatory {
     }
     if (was.badge !== n.badge) {
       el.classList.toggle('badged', n.badge);
-      if (n.badge) el._badge = el.appendChild(span('badge', n.count));
+      if (n.badge) el._badge = el.insertBefore(span('badge', n.count), el._caption);
       else if (el._badge) { el._badge.remove(); el._badge = null; }
     } else if (n.badge && was.count !== n.count) {
       el._badge.textContent = n.count;
     }
-    if (was.partial !== n.partial) {
-      el.classList.toggle('partial', n.partial);
-      if (n.partial) el._caption = el.appendChild(span('caption', n.caption));
-      else if (el._caption) { el._caption.remove(); el._caption = null; }
-    } else if (n.partial && was.caption !== n.caption) {
-      el._caption.textContent = n.caption;
+    if (was.partial !== n.partial) el.classList.toggle('partial', n.partial);
+    if (was.caption !== n.caption) {
+      if (!n.caption) { el._caption.remove(); el._caption = null; }
+      else if (el._caption) el._caption.textContent = n.caption;
+      else el._caption = el.appendChild(span('caption', n.caption));
     }
     el._was = n;
   }
 
   // ---- camera ----------------------------------------------------------
 
-  applyCam() {
+  applyCam(deferViewURL = false, remember = true) {
     if (this.camFrame) {
       cancelAnimationFrame(this.camFrame);
       this.camFrame = 0;
     }
     const c = this.cam;
+    this.syncViewURL(deferViewURL, remember);
     this.paintViewport();
     this.svgWorld.setAttribute('transform',
       'translate(' + c.x + ' ' + c.y + ') scale(' + c.s + ')');
     this.camEl.style.transform = 'translate3d(' + c.x + 'px,' + c.y + 'px,0) scale(' + c.s + ')';
-    if (!this.narrow.matches) {
-      this.ruler.style.transform = 'translateX(' + c.x + 'px) scale(' + c.s + ',1)';
-    }
-    // Panning changes only x/y. Measuring and inverse-scaling every generation
-    // label on every pointer event forced work whose answer could not have
-    // changed — and the whole ruler is hidden on a phone anyway.
+    this.ruler.style.transform = 'translateX(' + c.x + 'px) scale(' + c.s + ',1)';
     if (this.tickScale === c.s) return;
     this.tickScale = c.s;
     if (ZOOM_LEVELS.includes(c.s)) this.zoomSelect.value = String(c.s);
@@ -519,15 +701,7 @@ class Observatory {
     }
     this.zoomOut.disabled = c.s <= ZOOM_LEVELS[0];
     this.zoomIn.disabled = c.s >= ZOOM_LEVELS[ZOOM_LEVELS.length - 1];
-    if (this.narrow.matches) return;
-    // Each numeral sits over the middle of its column. It is inverse-scaled to
-    // stay legible, so the half-width it must back off by is a screen measure
-    // divided by the zoom to land in tree coordinates.
-    if (this.tickEls) {
-      for (const t of this.tickEls) {
-        t.style.transform = 'translateX(' + (-(t.offsetWidth / 2) / c.s) + 'px) scaleX(' + (1 / c.s) + ')';
-      }
-    }
+    this.ruler.style.setProperty('--tick-inverse', 1 / c.s);
     this.thinTicks();
   }
 
@@ -537,7 +711,7 @@ class Observatory {
     if (this.camFrame) return;
     this.camFrame = requestAnimationFrame(() => {
       this.camFrame = 0;
-      this.applyCam();
+      this.applyCam(true);
     });
   }
 
@@ -581,11 +755,13 @@ class Observatory {
     // The margin the fit leaves around the tree is a fixed frame on a desktop
     // window and a share of the window on a phone, where 200px of padding
     // would leave almost nothing to fit into.
-    const padW = Math.min(200, r.w * 0.18), padH = Math.min(210, r.h * 0.25);
-    const s = Math.max(ZOOM_LEVELS[0], Math.min(1.15, (r.w - padW) / w, (r.h - padH) / h));
+    const top = this.ruler.parentElement.getBoundingClientRect().bottom;
+    const room = Math.max(1, r.h - top - (this.narrow.matches ? 44 : 0));
+    const padW = Math.min(200, r.w * 0.18), padH = Math.min(160, room * 0.18);
+    const s = Math.max(ZOOM_LEVELS[0], Math.min(1.15, (r.w - padW) / w, (room - padH) / h));
     this.cam.s = s;
-    this.cam.x = Math.max(30, (r.w - w * s) / 2);
-    this.cam.y = 40 + Math.max(0, (r.h - 80 - h * s) / 2);
+    this.cam.x = (r.w - w * s) / 2;
+    this.cam.y = top + (room - h * s) / 2;
     this.applyCam();
   }
 
@@ -602,8 +778,8 @@ class Observatory {
     this.cam.s = 1;
     this.cam.x = EDGE;
     // Centred while the opening generations fit; otherwise from the top down.
-    const room = r.h - 80;
-    this.cam.y = h < room ? 40 + (room - h) / 2 : 40;
+    const top = this.ruler.parentElement.getBoundingClientRect().bottom + 8;
+    this.cam.y = top + Math.max(0, (r.h - top - 40 - h) / 2);
     this.applyCam();
   }
 
@@ -650,6 +826,7 @@ class Observatory {
     this.themeName = name;
     try { localStorage.setItem('rurik-theme', name); } catch (e) {}
     this.applyTheme();
+    this.syncViewURL();
   }
 
   applyTheme() {
@@ -679,6 +856,7 @@ class Observatory {
     }
     if (quiet) return;
     try { localStorage.setItem('rurik-gens', String(this.gens)); } catch (e) {}
+    this.syncViewURL();
   }
 
   // On a phone the picker belongs in the one bar across the top; on a wider
@@ -748,16 +926,60 @@ class Observatory {
   bind() {
     const st = this.stage;
 
+    this.ruler.addEventListener('click', e => {
+      const tick = e.target.closest('[data-depth]');
+      if (!tick || tick.getAttribute('aria-disabled') === 'true') return;
+      const depth = Number(tick.dataset.depth);
+      eng.foldAfterGeneration(this.root, depth);
+      this.relayoutAroundView();
+      if (e.detail === 0) this.ruler.querySelector('[data-depth="' + depth + '"]')?.focus({preventScroll: true});
+    });
+    this.undoButton.addEventListener('click', () => this.undo());
     this.menuToggle.addEventListener('click', () => this.setMenu(!this.menu.classList.contains('menu-open')));
-    this.branchButton.addEventListener('click', () => this.toggleBranches());
+    this.unplacedButton.addEventListener('click', () => {
+      this.showUnplaced = !this.showUnplaced;
+      this.applyBranchFilter();
+    });
+    document.getElementById('btn-share').addEventListener('click', () => this.copyView());
+    document.getElementById('branch-options').addEventListener('click', e => {
+      if (e.target.closest('.branch-fold')) this.syncViewURL(false, false);
+    });
+    window.addEventListener('hashchange', e => {
+      clearTimeout(this.viewTimer);
+      this.viewTimer = 0;
+      this.pendingUndo = null;
+      const view = readView(location.hash, this.root.branches);
+      if (view) {
+        this.trackView = false;
+        this.openView(view);
+        this.lastView = this.currentViewURL().hash;
+        this.undoViews.length = 0;
+        this.undoButton.disabled = true;
+        this.trackView = true;
+      } else if (new URLSearchParams(new URL(e.oldURL).hash.slice(1)).has('view')) {
+        location.reload();
+      }
+    });
+    window.addEventListener('blur', () => this.finishCameraMove());
     this.nameMode.addEventListener('change', () => {
       this.opts.nameMode = this.nameMode.value;
       try { localStorage.setItem('rurik-name-mode', this.nameMode.value); } catch (e) {}
       this.relayoutAroundView();
     });
     document.addEventListener('keydown', e => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (e.defaultPrevented || e.isComposing || document.getElementById('share-fallback').open) return;
+      this.finishCameraMove();
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey &&
+          (e.code === 'KeyZ' || e.key.toLowerCase() === 'z') &&
+          !e.target.closest('input:not([type="checkbox"]), textarea, [contenteditable]:not([contenteditable="false"])') &&
+          this.undoViews.length) {
+        e.preventDefault();
+        this.undo();
+        return;
+      }
+      if (e.key !== 'Escape') return;
       if (this.tipId) this.hideTip();
+      else if (!this.branchPicker.panel.hidden) this.branchPicker.setOpen(false, true);
       else if (!this.narrow.matches && this.menu.classList.contains('menu-open')) {
         this.setMenu(false);
         this.menuToggle.focus();
@@ -808,13 +1030,18 @@ class Observatory {
     }, { passive: false });
     this.gensWrap.addEventListener('keydown', (e) => this.gensKey(e));
     document.addEventListener('pointerdown', (e) => {
+      if (!this.gestureActive) this.finishCameraMove();
+      if (e.target.closest('#share-fallback')) return;
       if (this.gensOpen && !e.target.closest('.gens-wrap')) this.closeGens();
+      if (this.narrow.matches && !this.branchPicker.panel.hidden && !e.target.closest('#branch-panel, #btn-branches')) {
+        this.branchPicker.setOpen(false);
+      }
       if (this.touchTip && !this.tip.contains(e.target)) this.hideTip();
       if (!this.narrow.matches && this.menu.classList.contains('menu-open') && !e.target.closest('#tree-menu, #menu-toggle')) this.setMenu(false);
     }, true);
 
     st.addEventListener('wheel', (e) => {
-      if (e.target.closest('#tree-menu, #menu-toggle, #tip')) return;
+      if (e.target.closest('#tree-menu, #strip, #tip, #empty-tree')) return;
       e.preventDefault();
       const factor = Math.pow(0.9988, e.deltaY * (e.deltaMode === 1 ? 18 : 1));
       this.zoomTo(this.cam.s * factor, e.clientX, e.clientY, true);
@@ -823,13 +1050,15 @@ class Observatory {
     let drag = null, moved = 0;
     const pts = new Map();
     st.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('#tree-menu, #menu-toggle, #tip')) return;
+      if (e.target.closest('#tree-menu, #strip, #tip, #empty-tree')) return;
       this.holdTriggered = false;
       this.lastInput = e.pointerType;
+      if (e.button !== 0) return;
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (e.button === 2) return;
+      this.gestureActive = true;
       if (pts.size === 2) {
         this.cancelLongPress();
+        moved = Infinity;
         drag = null; this.pinch = this.pinchState(pts); return;
       }
       drag = { x: e.clientX, y: e.clientY, cx: this.cam.x, cy: this.cam.y };
@@ -850,6 +1079,7 @@ class Observatory {
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       const wasMoved = moved > 4;
       moved = Math.max(moved, Math.abs(dx) + Math.abs(dy));
+      if (moved <= 4) return;
       if (!wasMoved && moved > 4) {
         this.cancelLongPress(); this.hideTip();
         // Once this is certainly a drag, keep its stream on the stage instead
@@ -862,13 +1092,12 @@ class Observatory {
       this.queueCam();
     });
     const up = (e) => {
-      pts.delete(e.pointerId);
+      if (!pts.delete(e.pointerId)) return;
       if (pts.size < 2) this.pinch = null;
       drag = null; st.classList.remove('grabbing');
       this.cancelLongPress();
-      // Do not leave the very last movement waiting if the finger came up
-      // before the next animation frame.
-      if (this.camFrame) this.applyCam();
+      this.gestureActive = pts.size > 0;
+      if (!this.gestureActive) this.finishCameraMove();
     };
     st.addEventListener('pointerup', up);
     st.addEventListener('pointercancel', e => { up(e); if (this.touchTip) this.hideTip(); });
@@ -939,12 +1168,12 @@ class Observatory {
       this.closeGens(); this.placeGens();
       this.setMenu(false); this.hideTip();
       this.cullViewport = null; this.sceneMode = null; this.tickScale = null;
-      this.applyCam();
+      this.applyCam(true, false);
     });
     window.addEventListener('resize', () => {
       this.placeGens();
       this.cullViewport = null; this.sceneMode = null; this.tickScale = null;
-      this.applyCam();
+      this.applyCam(true, false);
     });
   }
 
@@ -1076,7 +1305,24 @@ class Observatory {
     this.tipName.textContent = n.node.name;
     this.tipYears.textContent = n.years;
     const src = n.node;
-    const bits = [src.uncertainDepth ? 'линия предков неполна' : 'колено ' + n.depth];
+    document.getElementById('tip-branch').textContent = [
+      this.branchPicker.groups.get(src.branch)?.label, src.context && 'Предок выбранной ветви',
+    ].filter(Boolean).join(' · ');
+    const reasons = [];
+    const byFilter = n.children.filtered.filter(k => !k.hidden);
+    const byBoth = n.children.filtered.filter(k => k.hidden);
+    for (const [label, children] of [
+      ['Скрыто фильтром', byFilter], ['Скрыто вручную', n.children.manual], ['Скрыто и фильтром, и вручную', byBoth],
+    ]) {
+      if (!children.length) continue;
+      const names = children.slice(0, 3).map(child => child.name).join(', ');
+      const more = children.length > 3 ? ' и ещё ' + (children.length - 3) : '';
+      reasons.push(label + ' (' + children.length + ') — ' + names + more + '.');
+    }
+    if (byBoth.length) reasons.push('Чтобы вернуть скрытых обоими способами, включите ветвь и щёлкните по имени родителя.');
+    else if (n.children.manual.length) reasons.push('Щелчок по имени родителя вернёт скрытых вручную.');
+    document.getElementById('tip-children').textContent = reasons.join('\n');
+    const bits = [src.uncertainDepth ? 'колено от Рюрика не установлено' : 'колено ' + n.depth];
     if (src.descendants) bits.push('потомков ' + src.descendants);
     this.tipMeta.textContent = bits.join('  ·  ');
     this.tipNote.textContent = src.note;
