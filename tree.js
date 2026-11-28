@@ -145,8 +145,7 @@ class Observatory {
       this.showUnplaced = branch.ids.some(id => all.has(id)) && !branch.ids.some(id => placed.has(id));
     }
     this.filterBranches();
-    this.root.open = true;
-    this.root.kids.forEach((k) => eng.expandDepth(k, 4));
+    eng.expandDepth(this.root, 7);
     // The main dynastic line stays lit at all times: Рюрик → … → Иван IV Грозный.
     const ivan = eng.findByName(this.root, 'Иван IV Грозный');
     this.mainLine = new Set(ivan ? eng.lineage(ivan) : []);
