@@ -92,7 +92,7 @@ from the Galician house is disputed. [S. V. Polekhov, *The Heirs of Vytautas*, p
 
 - «Collapse», «show everyone» and «fit» buttons. The zoom menu and +/− buttons offer fixed levels including 100%.
 - Dark and light themes, remembered between visits
-- The tree opens with two generations. A click folds a person or opens the chosen number of generations (also two by default). Alt-click or Shift-click opens up to twenty.
+- The tree opens with seven generations. A click folds a person or opens the chosen number of generations (two by default). Alt-click or Shift-click opens up to twenty.
 - A right click hides a person and centers the view on their parent. A flash marks the parent even at the smallest zoom level.
 - Opening a node lights up the children it just revealed, and the wires they hang from, in that same colour, and slides the camera sideways — never zooming — to bring it on screen; when the new generations are too wide to fit, the clicked one goes to the left edge
 - Click the last Roman numeral marked with a plus to show one more generation for every person displayed in that column. Branch filters and manual hides still apply. Clicking an earlier numeral folds every later column. Undo restores an earlier partial selection exactly.

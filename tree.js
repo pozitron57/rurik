@@ -133,7 +133,7 @@ class Observatory {
     const branch = this.branchPicker.groups.get(params.get('branch'));
     if (target) this.branchPicker.selected.add(target.branch);
     this.filterBranches();
-    eng.expandDepth(this.root, 2);
+    eng.expandDepth(this.root, 7);
     // The main dynastic line stays lit at all times: Рюрик → … → Иван IV Грозный.
     const ivan = eng.findByName(this.root, 'Иван IV Грозный');
     this.mainLine = new Set(ivan ? eng.lineage(ivan) : []);
