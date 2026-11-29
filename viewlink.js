@@ -89,7 +89,6 @@ export function viewURL(href, root, controls, nodes, cam, viewport) {
   if (foldedAncestors.length) p.set('fold', foldedAncestors.join('.'));
   if (root.detachedThrough) p.set('roots', String(root.detachedThrough));
   if (!controls.showUnplaced) p.set('gaps', '0');
-  if (controls.groups.length) p.set('groups', controls.groups.join('.'));
   if (controls.gens !== 2) p.set('gens', String(controls.gens));
   if (controls.nameMode !== 'full') p.set('names', controls.nameMode);
   if (controls.theme !== 'light') p.set('theme', controls.theme);
@@ -116,7 +115,7 @@ export function readView(hash, branches) {
   const gens = Number(p.get('gens'));
   const through = Number(p.get('roots'));
   return {
-    selected, showUnplaced: p.get('gaps') !== '0', groups: keySet(p.get('groups')),
+    selected, showUnplaced: p.get('gaps') !== '0',
     nameMode: p.get('names') || 'full', theme: p.get('theme') === 'dark' ? 'dark' : 'light',
     gens: Number.isInteger(gens) && gens > 0 ? gens : 2, camera: readCamera(p.get('at')),
     parents: keySet(p.get(p.has('closed') ? 'closed' : 'open')), defaultOpen: p.has('closed'),

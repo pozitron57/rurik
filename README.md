@@ -36,8 +36,8 @@ nothing is requested from a third party. `jetbrainsmono-400.woff2` and
 
 That is Latin for the Roman numerals, the zoom readout and `SHIFT`, the Russian
 alphabet for the labels, and the three marks the chrome prints — 164
-codepoints, about 7 KB per weight. The picker's caret and tick are inline SVG,
-so no glyph is carried for them. Repeat with `wght=500` for the second file. The names are
+codepoints, about 7 KB per weight. The menu chevrons are drawn in CSS.
+Repeat with `wght=500` for the second file. The names are
 set in the browser's own sans, because no display face the design tried carries
 Cyrillic. The font is licensed under the OFL, reproduced in `OFL.txt`.
 
@@ -92,17 +92,17 @@ from the Galician house is disputed. [S. V. Polekhov, *The Heirs of Vytautas*, p
 
 - «Collapse», «show everyone» and «fit» buttons. The zoom menu and +/− buttons offer fixed levels including 100%.
 - Dark and light themes, remembered between visits
-- A click folds a person or opens the chosen number of generations (two by default). Alt-click or Shift-click opens up to twenty.
+- The tree opens with two generations. A click folds a person or opens the chosen number of generations (also two by default). Alt-click or Shift-click opens up to twenty.
 - A right click hides a person and centers the view on their parent. A flash marks the parent even at the smallest zoom level.
 - Opening a node lights up the children it just revealed, and the wires they hang from, in that same colour, and slides the camera sideways — never zooming — to bring it on screen; when the new generations are too wide to fit, the clicked one goes to the left edge
 - Click the last Roman numeral marked with a plus to show one more generation for every person displayed in that column. Branch filters and manual hides still apply. Clicking an earlier numeral folds every later column. Undo restores an earlier partial selection exactly.
 - The main dynastic line — Рюрик → … → Иван IV Грозный — stays lit at all times; hovering anyone else traces their own line back to Рюрик
 - Hover over a name or hold it on a touchscreen to see the full name, life dates, notes and available sources. A tap outside dismisses the touch tooltip.
-- The desktop «Меню» button in the generation ruler opens and closes the controls. Phones keep the scrollable toolbar.
-- «Ветви» lists historical lines with their colours and inclusive counts. A parent checkbox selects all its subdivisions. «Только эту» opens and fits the selected line, its subdivisions and connecting ancestors. It includes the whole generation that first takes the visible count above 300 and leaves later generations folded. Links such as `?branch=chernigov` open the same overview.
+- «Меню» is in the generation ruler. It opens a panel on desktop and a vertically scrollable sheet on phones. The «Закрыть» button stays visible while browsing branches.
+- «Ветви» shows the entire hierarchy with inclusive counts. Click a name to open and fit that line with every subdivision and its connecting ancestors. Links such as `?branch=chernigov` open the same view. Checkboxes combine lines and fully expand each line as it is added.
 - Ctrl+Z, ⌘Z or «Отменить» restores the preceding tree view, including filters, manually hidden people and camera position. Repeated undo walks back through the last 100 changes in the current tab. The first reversible change shows a brief keyboard hint.
 - «Скопировать ссылку на этот вид» copies a standalone `#view=1` link. The address also follows changes to the tree. A link restores the branch selection, folds, manual hides, display settings, zoom and centre of the view. Person keys follow the named ancestry so adding unrelated records preserves links.
-- A dashed grey wire leads to an ancestor retained to connect the selection. Families with an unknown parent are hidden on a fresh visit. The menu can show them with any branch selection, and shared views retain this setting. A direct link to such a family or person opens it. Its starting point is labelled on the chart and has no incoming wire. A question mark on the ruler marks a column where every visible person's generation is uncertain.
+- A dashed grey wire leads to an ancestor retained to connect the selection. «Поздние Друцкие» and «Ветвь не установлена» are unchecked on a fresh visit. A family attributed to a named house is included with that house even when its parent is unknown. Such a family's starting point is labelled on the chart and has no incoming wire. A question mark on the ruler marks a column where every visible person's generation is uncertain.
 - A solid circle marks a parent whose children are all folded or hidden. When some direct children are visible, the caption gives their count against the full set of linked children. The tooltip names children hidden by the filter or by hand. Clicking the parent restores manually hidden children within the selected lines. A folded card's badge counts everyone the fold can reveal.
 - Labels can show full names, omit patronymics, or show given names only. Columns adapt to the selected mode, which is remembered between visits.
 

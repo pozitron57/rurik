@@ -2,7 +2,7 @@
    cut from the upstream variable font down to what the chrome can actually
    print — Latin for the Roman numerals, the zoom readout and SHIFT, the Russian
    alphabet for the labels, and three marks — which is 164 codepoints and about
-   7 KB apiece. The caret and the tick are inline SVG, not glyphs. See README for the exact command. Licence in OFL.txt. */
+   7 KB apiece. See README for the exact command. Licence in OFL.txt. */
 @font-face {
   font-family: 'JetBrains Mono';
   font-style: normal;
@@ -29,6 +29,14 @@
   color-scheme: light;
   --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   --ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --ruler-height: 40px;
+  --control-height: 38px;
+  --menu-gap: 10px;
+  --menu-top: calc(var(--ruler-height) + var(--menu-gap));
+  --control-border: #b6b1a4;
+  --control-bg: #f8f7f3;
+  --control-hover: #eeeae1;
+  --menu-shadow: 0 8px 28px rgb(48 42 30 / 16%);
 
   /* Used nowhere else in either palette — not the resting ink, not the gold of
      the main line, not the hover — so a lit node can only mean "this is what
@@ -63,16 +71,12 @@
 
   --bg: #F7F6F3;
   --line: rgba(28,26,20,0.13);
-  --sep: rgba(28,26,20,0.12);
-  --tick: #8C877B;
   --panel: rgba(255,255,255,0.9);
   /* The same colour the blur settles to over the page, for where the blur is
      too expensive to keep. */
   --panel-solid: #FEFEFE;
   --panel-text: #5C594F;
   --panel-shadow: 0 1px 3px rgba(28,26,20,0.08);
-  --hint: #8C877B;
-  --zoom-text: #6E6B62;
   --tip-bg: #23221D;
   --tip-ink: #F7F6F3;
   --tip-meta: #A39D90;
@@ -81,12 +85,15 @@
   /* Neutral grey: reads as a highlight over either palette. */
   --hover-bg: rgba(128,132,140,0.16);
   --hover-ring: rgba(128,132,140,0.42);
-  --btn-hover: rgba(128,132,140,0.20);
 }
 
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --control-border: #505865;
+  --control-bg: #20242c;
+  --control-hover: #303640;
+  --menu-shadow: 0 8px 28px rgb(0 0 0 / 40%);
 
   --flash: #4FE3C1;
   --flash-rgb: 79, 227, 193;
@@ -113,14 +120,10 @@
 
   --bg: #0B0C10;
   --line: rgba(255,255,255,0.09);
-  --sep: rgba(255,255,255,0.10);
-  --tick: #6E7682;
   --panel: rgba(20,22,29,0.86);
   --panel-solid: #131519;
   --panel-text: #A2A7B0;
   --panel-shadow: none;
-  --hint: #767C87;
-  --zoom-text: #8A9099;
   --tip-bg: #EDEAE4;
   --tip-ink: #0B0C10;
   --tip-meta: #5A5F68;
@@ -349,22 +352,20 @@ body {
 /* ---- generation ruler -------------------------------------------------- */
 
 #strip {
-  position: absolute; top: 0; left: 0; right: 0; height: 30px;
-  overflow: hidden; pointer-events: none;
-  background: var(--bg);
-  border-bottom: 1px solid var(--line);
+  position: absolute; top: 0; left: 0; right: 0; height: var(--ruler-height);
+  display: flex; align-items: center; overflow: hidden; pointer-events: none;
+  background: var(--bg); border-bottom: 1px solid var(--line);
 }
-#ruler { position: absolute; top: 0; left: 0; height: 30px; transform-origin: 0 0; white-space: nowrap; }
+.ruler-track { position: relative; flex: 1; min-width: 0; height: 100%; overflow: hidden; }
+#ruler { position: absolute; top: 0; left: 0; height: 100%; transform-origin: 0 0; white-space: nowrap; }
 .tick {
-  position: absolute; top: 0; height: 100%; min-width: 34px; padding: 0 4px;
+  position: absolute; top: 4px; height: calc(100% - 8px); min-width: 38px; padding: 0 5px;
   transform-origin: 0 50%; transform: scaleX(var(--tick-inverse, 1)) translateX(-50%);
-  font: 9.5px var(--mono); letter-spacing: 0.14em;
-  color: var(--tick); border: 0; background: transparent; pointer-events: auto; cursor: pointer;
+  font: 500 12px var(--mono); color: var(--ink); background: var(--control-bg);
+  border: 1px solid var(--control-border); border-radius: 6px; pointer-events: auto; cursor: pointer;
 }
-.tick:not([aria-disabled="true"]):hover, .tick:focus-visible { color: var(--ink); background: var(--btn-hover); }
-.tick:focus-visible { outline-offset: -3px; }
-.tick[aria-disabled="true"] { cursor: default; }
-.tick sup { margin-left: 1px; font-size: 9px; font-weight: 600; letter-spacing: 0; color: var(--ink); }
+.tick[aria-disabled="true"] { color: var(--panel-text); background: transparent; border-color: transparent; cursor: default; }
+.tick sup { margin-left: 2px; font-size: .85em; color: var(--royal-ink); }
 
 /* ---- panels ------------------------------------------------------------ */
 
@@ -377,84 +378,157 @@ body {
   box-shadow: var(--panel-shadow);
 }
 
-#toolbar { position: absolute; top: 44px; left: 18px; display: flex; align-items: center; gap: 2px; padding: 4px; }
-.bar-scroll { display: contents; }
-#tree-menu { display: contents; }
-#menu-toggle {
-  position: absolute; left: 0; top: 0; bottom: 0; display: inline-flex;
-  align-items: center; gap: 7px; padding: 0 13px; pointer-events: auto;
-  font: 500 11px var(--mono); color: var(--panel-text); background: var(--bg);
-  border: 0; border-right: 1px solid var(--line); cursor: pointer;
+/* The menu lives beside the stage so native scrolling and chart gestures
+   have separate touch surfaces. Only the menu body scrolls. */
+.btn, .select-wrap select {
+  box-sizing: border-box; min-height: var(--control-height);
+  border: 1px solid var(--control-border); border-radius: 7px;
+  color: var(--ink); background: var(--control-bg);
+  font: 500 15px/1.3 Helvetica, Arial, sans-serif;
+  cursor: pointer;
 }
-#menu-toggle svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
-#menu-toggle:hover, #menu-toggle[aria-expanded="true"] { color: var(--ink); background: var(--panel-solid); }
-#menu-toggle:focus-visible { outline-offset: -3px; }
-#btn-branches {
-  display: flex; align-items: center; gap: 8px; grid-column: 1 / -1;
-  font-weight: 500; color: var(--ink); text-align: left;
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 7px 12px; text-align: center; text-decoration: none;
+}
+.btn[hidden] { display: none; }
+.btn:disabled { opacity: .48; cursor: default; }
+.btn svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+@media (hover: hover) {
+  .btn:not(:disabled):hover, .select-wrap select:hover, .tick:not([aria-disabled="true"]):hover {
+    border-color: var(--panel-text); background: var(--control-hover);
+  }
+}
+.btn:not(:disabled):active, .tick:not([aria-disabled="true"]):active { background: var(--control-hover); box-shadow: inset 0 1px 3px var(--line); }
+:is(.btn, .tick, .select-wrap select, #branch-panel input, .branch-link):focus-visible {
+  outline: 2px solid var(--gold); outline-offset: 2px;
+}
+#menu-toggle {
+  flex: none; pointer-events: auto; align-self: stretch; margin: 3px 6px 3px 3px;
+  min-height: 0; padding: 0 10px; gap: 5px; font-weight: 600;
+  color: var(--panel-solid); background: var(--ink); border-color: var(--ink); box-shadow: var(--panel-shadow);
+}
+#menu-toggle:hover, #menu-toggle[aria-expanded="true"] { background: var(--royal-ink); border-color: var(--royal-ink); }
+#tree-menu {
+  position: fixed; z-index: 5; inset: var(--menu-top) var(--menu-gap) auto auto; margin: 0;
+  width: 410px; max-width: calc(100% - 2 * var(--menu-gap)); max-height: calc(100% - var(--menu-top) - var(--menu-gap));
+  box-sizing: border-box; padding: 0; overflow: hidden;
+  color: var(--ink); background: var(--panel-solid); border: 1px solid var(--control-border);
+  border-radius: 14px; box-shadow: var(--menu-shadow);
+  font: 15px/1.4 Helvetica, Arial, sans-serif;
+}
+#tree-menu[open] { display: flex; flex-direction: column; }
+.menu-head {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px 16px; border-bottom: 1px solid var(--line);
+}
+.menu-head h2 { margin: 0; font-size: 21px; line-height: 1.2; }
+.readout { margin-top: 3px; font: 12px/1.5 var(--mono); color: var(--panel-text); }
+.menu-body {
+  min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y pinch-zoom;
+  padding-inline: 16px;
+}
+.menu-section { display: grid; gap: 8px; padding-block: 14px; }
+.menu-section + .menu-section { border-top: 1px solid var(--line); }
+.menu-section h3 { margin: 0 0 2px; font-size: 16px; }
+.menu-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.menu-links { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.setting-row, .branch-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.zoom-controls { display: inline-flex; align-items: center; gap: 5px; }
+.zoom-controls .btn { width: var(--control-height); padding-inline: 0; font-size: 22px; line-height: 1; }
+.select-wrap { display: inline-grid; align-items: center; flex: none; }
+.setting-row > .select-wrap { width: 9.5rem; max-width: 52%; }
+.select-wrap select {
+  grid-area: 1 / 1; width: 100%; padding: 6px 30px 6px 10px; appearance: none;
+}
+.select-wrap::after, .disclosure-mark, .menu-help summary::after {
+  display: inline-block; box-sizing: border-box; width: 10px; height: 10px;
+  border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg);
+}
+.select-wrap::after {
+  content: ''; grid-area: 1 / 1; justify-self: end; margin-inline-end: 12px;
+  width: 7px; height: 7px; pointer-events: none; transform: translateY(-2px) rotate(45deg);
+}
+#zoom { font-family: var(--mono); font-size: 14px; }
+.if-dark, :root[data-theme="dark"] .if-light { display: none; }
+:root[data-theme="dark"] .if-dark { display: inline; }
+#btn-branches { gap: 10px; min-height: 44px; font-size: 17px; font-weight: 600; }
+#btn-branches[aria-expanded="true"], #btn-branches.filtered {
+  color: var(--royal-ink); border-color: var(--gold); background: var(--royal-badge-bg);
 }
 .branch-symbol {
-  width: 13px; height: 2px; border-radius: 2px; background: light-dark(#3671a1, #87b9ed);
-  box-shadow: -2px -4px light-dark(#087e77, #5dd2c1), 2px 4px light-dark(#ad384d, #fc8795);
+  width: 14px; height: 2px; margin-inline: 3px; border-radius: 2px; background: light-dark(#3671a1, #87b9ed);
+  box-shadow: -2px -5px light-dark(#087e77, #5dd2c1), 2px 5px light-dark(#ad384d, #fc8795);
 }
-.disclosure-mark {
-  display: inline-block; width: 5px; height: 5px; box-sizing: border-box;
-  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
-}
-button[aria-expanded="true"] > .disclosure-mark { transform: rotate(45deg); }
-#branch-selection { margin-left: auto; color: var(--panel-text); font-size: 10px; font-weight: 400; }
+#branch-selection { margin-left: auto; font: 13px var(--mono); color: var(--panel-text); }
+button[aria-expanded="true"] > .disclosure-mark, .menu-help[open] > summary::after { transform: translateY(-2px) rotate(45deg); }
 #branch-panel {
-  grid-column: 1 / -1; min-width: 0; color: var(--ink); cursor: default;
-  border-block: 1px solid var(--line); padding: 4px 0;
-  font: 12px/1.4 Helvetica, Arial, sans-serif;
+  --branch-indent: 24px;
+  --check-area: 32px;
+  --check-size: 17px;
+  --rail-x: calc(var(--check-area) / 2 - var(--branch-indent));
+  min-width: 0;
 }
-.branch-head, .branch-row, .branch-head label, .branch-row label { display: flex; align-items: center; }
-.branch-head { justify-content: space-between; padding: 2px 6px; }
-.branch-head label { font-weight: 600; }
-.branch-guide { margin: 3px 8px 7px; color: var(--panel-text); }
-.branch-head label, .branch-row label { gap: 6px; cursor: pointer; }
-#branch-panel input { margin: 0; width: 15px; height: 15px; flex: none; cursor: pointer; accent-color: var(--panel-text); }
-#branch-options {
-  max-height: min(48vh, 420px); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
-  padding: 2px 4px 2px 0;
+.branch-head label { display: flex; align-items: center; gap: 8px; min-height: var(--check-area); padding-left: calc((var(--check-area) - var(--check-size)) / 2); font-weight: 600; cursor: pointer; }
+#branch-panel input { width: var(--check-size); height: var(--check-size); margin: 0; flex: none; accent-color: var(--royal-ink); cursor: pointer; }
+.branch-guide, .menu-help p { margin: 8px 0 12px; font-size: 14px; line-height: 1.45; color: var(--panel-text); }
+.branch-list, .branch-children { list-style: none; margin: 0; padding: 0; }
+.branch-list > .branch-item + .branch-item { border-top: 1px solid var(--line); }
+.branch-children { padding-inline-start: var(--branch-indent); }
+.branch-item, .branch-row { position: relative; }
+.branch-row { display: flex; align-items: stretch; border-radius: 5px; }
+.branch-check { display: grid; place-items: center; flex: 0 0 var(--check-area); cursor: pointer; }
+.branch-link {
+  flex: 1; min-width: 0; min-height: var(--check-area); box-sizing: border-box;
+  display: grid; grid-template-columns: 7px minmax(0, 1fr) auto; align-items: center; gap: 7px;
+  padding: 3px 5px 3px 2px; border-radius: 4px; color: var(--ink); text-decoration: none;
 }
-.branch-row {
-  display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; min-height: 29px;
-  border-radius: 5px; padding-right: 3px;
+.branch-name { overflow-wrap: anywhere; text-decoration: underline; text-decoration-color: var(--control-border); text-underline-offset: 3px; }
+.branch-item:has(> .branch-children) > .branch-row .branch-name { font-weight: 600; }
+.branch-swatch { width: 7px; height: 7px; border-radius: 50%; background: var(--branch-color); }
+.branch-count { color: var(--panel-text); font: 12px var(--mono); white-space: nowrap; }
+@media (hover: hover) {
+  .branch-row:hover { background: var(--control-bg); }
+  .branch-link:hover .branch-name { color: var(--royal-ink); text-decoration-color: currentColor; }
 }
-.branch-row:hover, .branch-row:focus-within { background: var(--badge-bg); }
-.branch-row label {
-  grid-column: 2; display: grid; grid-template-columns: 15px 13px minmax(0, 1fr) auto;
-  align-self: stretch; padding-block: 4px;
+/* Each elbow ends just before its checkbox. The vertical line stops at the
+   last child, even when a name wraps or a child has subdivisions of its own. */
+.branch-item:has(> .branch-children) > .branch-row::after,
+.branch-children > .branch-item:not(:last-child)::before,
+.branch-children > .branch-item > .branch-row::before {
+  content: ''; position: absolute; pointer-events: none; border-left: 1px solid var(--control-border);
 }
-.branch-swatch {
-  flex: none; position: relative; width: 13px; height: 2px; background: var(--branch-color);
+.branch-item:has(> .branch-children) > .branch-row::after {
+  left: calc(var(--check-area) / 2); top: calc(50% + var(--check-size) / 2 + 2px); bottom: 0;
 }
-.branch-swatch::after {
-  content: ''; position: absolute; right: 0; top: -2px; width: 6px; height: 6px;
-  border-radius: 50%; background: inherit;
+.branch-children > .branch-item:not(:last-child)::before { left: var(--rail-x); top: 0; bottom: 0; }
+.branch-children > .branch-item > .branch-row::before {
+  left: var(--rail-x); top: 0; height: 50%; box-sizing: border-box;
+  width: calc(var(--branch-indent) - var(--check-size) / 2 - 3px);
+  border-bottom: 1px solid var(--control-border); border-bottom-left-radius: 5px;
 }
-.branch-count { color: var(--panel-text); font: 10px var(--mono); white-space: nowrap; }
-.branch-children { margin-left: 10px; padding-left: 2px; border-left: 1px solid var(--line); }
-.branch-fold, .branch-only {
-  cursor: pointer; background: transparent; border: 0; border-radius: 4px; color: var(--panel-text);
+#origin-note { margin: 12px 0 4px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--panel-text); font-size: 14px; }
+.menu-help { min-width: 0; }
+.menu-help summary { width: 100%; justify-content: space-between; list-style: none; }
+.menu-help summary::-webkit-details-marker { display: none; }
+.menu-help summary::after { content: ''; flex: none; margin-right: 2px; }
+.menu-help a { color: var(--royal-ink); text-underline-offset: 2px; }
+#branch-panel .menu-help { margin-top: 6px; }
+.touch-help { display: none; }
+@media (pointer: coarse) {
+  .mouse-help { display: none; }
+  .touch-help { display: block; }
 }
-.branch-fold { align-self: stretch; padding: 0; }
-.branch-only { padding: 5px; margin-left: 4px; font: 10px var(--mono); }
-.branch-fold:hover, .branch-only:hover { color: var(--ink); background: var(--btn-hover); }
-.branch-row:has(input:disabled) { opacity: .55; }
-.branch-help { padding: 7px 9px 4px; color: var(--panel-text); }
-.branch-help summary { cursor: pointer; }
-.branch-help p { margin: 7px 0; }
-.branch-help a { color: inherit; text-underline-offset: 2px; }
 #empty-tree {
   position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
   padding: 12px 16px; color: var(--ink); cursor: default; text-align: center;
 }
 #empty-tree p { font-size: 14px; margin: 0 0 6px; }
 #context-key {
-  position: absolute; top: 40px; right: 10px; pointer-events: none;
-  padding: 5px 9px; font: 11px/1.3 Helvetica, Arial, sans-serif; color: var(--panel-text);
+  position: absolute; top: calc(var(--ruler-height) + 10px); right: 10px; pointer-events: none;
+  padding: 5px 9px; font: 12px/1.3 Helvetica, Arial, sans-serif; color: var(--panel-text);
 }
 #context-key span { display: inline-block; vertical-align: middle; width: 22px; margin-right: 6px; border-top: 2px dashed var(--wire); }
 #share-notice {
@@ -470,124 +544,6 @@ button[aria-expanded="true"] > .disclosure-mark { transform: rotate(45deg); }
 #share-fallback .btn { justify-self: end; }
 #tip-branch { color: var(--tip-meta); font-size: 11px; margin: 3px 0 5px; }
 #tip-branch:empty { display: none; }
-.name-control { display: inline-flex; align-items: center; gap: 8px; padding: 5px 8px; font: 11px var(--mono); color: var(--panel-text); }
-.select-wrap { display: inline-grid; align-items: center; }
-.select-wrap select {
-  font: inherit; color: var(--ink); background: var(--panel-solid); border: 1px solid var(--line);
-  padding: 3px 28px 3px 8px; border-radius: 4px; cursor: pointer; appearance: none;
-}
-.select-wrap select, .select-wrap::after { grid-area: 1 / 1; }
-.select-wrap::after {
-  content: ''; justify-self: end; margin-inline-end: 11px; pointer-events: none;
-  width: 6px; height: 6px; box-sizing: border-box; border: solid var(--ink); border-width: 0 1px 1px 0;
-  transform: translateY(-2px) rotate(45deg);
-}
-
-#btn-theme { display: inline-flex; align-items: center; gap: 5px; }
-/* The button names the theme it switches to, which is also what the icon on a
-   phone shows. Both labels are in the markup and the stylesheet picks one, so
-   the switch has nothing to write. */
-.if-dark { display: none; }
-:root[data-theme="dark"] .if-light { display: none; }
-:root[data-theme="dark"] .if-dark { display: inline; }
-.theme-icon { display: none; width: 13px; height: 13px; flex: none; fill: currentColor; }
-.btn {
-  border: 0; background: transparent;
-  color: var(--panel-text);
-  font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.08em;
-  padding: 7px 10px; border-radius: 6px;
-  cursor: pointer; text-decoration: none; white-space: nowrap;
-}
-a.btn { display: inline-block; line-height: normal; }
-.btn:hover { background: var(--btn-hover); color: var(--panel-text); }
-.btn:disabled { opacity: .45; cursor: default; }
-.sep { width: 1px; align-self: stretch; background: var(--sep); margin: 3px 4px; }
-
-/* Reads as a gauge, not a control: the zoom readout's colour, no hover. The
-   count is given a fixed width so the panel does not shuffle as the tree opens
-   from two digits to four. */
-.readout {
-  font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.08em;
-  color: var(--zoom-text);
-  padding: 7px 10px;
-  white-space: nowrap;
-  cursor: default;
-}
-#shown-n { display: inline-block; min-width: 4ch; text-align: right; }
-
-#zoombar { position: absolute; bottom: 18px; right: 18px; display: flex; align-items: center; gap: 4px; padding: 4px; }
-.zbtn {
-  border: 0; background: transparent;
-  color: var(--panel-text);
-  font: inherit; font-size: 15px; line-height: 1;
-  width: 27px; height: 27px; border-radius: 6px; cursor: pointer;
-}
-.zbtn:enabled:hover { background: var(--btn-hover); }
-.zbtn:disabled { opacity: .45; cursor: default; }
-#zoom { font: 11px var(--mono); height: 27px; }
-
-#hint {
-  position: absolute; top: 44px; right: 18px;
-  padding: 9px 12px;
-  font-family: var(--mono); font-size: 9.5px; color: var(--hint);
-  text-align: right; line-height: 1.9; letter-spacing: 0.05em;
-}
-
-/* How many generations a click opens. It sits in the legend, in the legend's
-   own type, and reads as one phrase with it — a control, not a form field.
-   The list is ours rather than the browser's: a native popup centres its
-   labels and reserves a gutter for the tick only on the chosen row, so that
-   row's number never lines up with the rest. Here every row carries the same
-   gutter, so they line up whether they are ticked or not — and the list is
-   drawn in the panel's own colours instead of an OS menu's. */
-.gens-wrap { position: relative; display: inline-block; vertical-align: baseline; }
-
-.gens-btn {
-  font: inherit; letter-spacing: inherit;
-  color: var(--panel-text);
-  background: var(--btn-hover);
-  border: 1px solid var(--sep);
-  border-radius: 4px;
-  padding: 1px 6px 1px 7px;
-  margin: 0 1px;
-  cursor: pointer;
-  display: inline-flex; align-items: center; gap: 4px;
-}
-.gens-btn:hover, .gens-btn[aria-expanded="true"] {
-  color: var(--zoom-text); border-color: var(--hover-ring);
-}
-#gens-val { min-width: 2ch; text-align: left; }
-.gens-btn .caret { width: 7px; height: 4.2px; flex: none; fill: currentColor; opacity: 0.85; }
-
-#gens-list {
-  position: absolute; z-index: 60;
-  left: 50%; transform: translateX(-50%);
-  top: calc(100% + 6px);
-  min-width: 100%;
-  margin: 0; padding: 4px;
-  list-style: none;
-  max-height: 226px; overflow-y: auto; overscroll-behavior: contain;
-  text-align: left;
-}
-#gens-list[data-drop="up"] { top: auto; bottom: calc(100% + 6px); }
-#gens-list li {
-  display: flex; align-items: center; gap: 6px;
-  padding: 3px 9px 3px 5px;
-  border-radius: 4px;
-  cursor: pointer; white-space: nowrap;
-  color: var(--panel-text);
-}
-/* Not `.tick` — the Roman numerals above the columns already own that name,
-   and their rule is absolutely positioned. */
-#gens-list .gens-tick {
-  width: 8px; height: 8px; flex: none;
-  fill: none; stroke: currentColor; stroke-width: 1.5;
-  stroke-linecap: round; stroke-linejoin: round;
-  opacity: 0;
-}
-#gens-list li[aria-selected="true"] { color: var(--zoom-text); }
-#gens-list li[aria-selected="true"] .gens-tick { opacity: 1; }
-#gens-list li.active, #gens-list li:hover { background: var(--btn-hover); }
 
 #tip {
   position: absolute; left: 0; top: 0; z-index: 50;
@@ -613,120 +569,32 @@ a.btn { display: inline-block; line-height: normal; }
 #tip-sources:not(:empty) { display: flex; flex-wrap: wrap; gap: 3px 10px; margin-top: 4px; }
 #tip-sources a { color: var(--tip-ink); font-size: 11px; text-underline-offset: 2px; }
 
-/* ---- narrow screens ---------------------------------------------------- */
-/* The hint describes a mouse, and on a phone it would cover a third of the
-   tree, so it steps aside; the toolbar wraps instead of overflowing. */
-
-@media (min-width: 761px) {
-  #tree-menu { display: none; }
-  #tree-menu.menu-open {
-    display: flex; flex-direction: column; align-items: stretch;
-    position: absolute; z-index: 4; top: 36px; left: 8px; width: 348px;
-    max-height: calc(100% - 44px); overflow-y: auto; overscroll-behavior: contain;
-    padding: 6px; border: 1px solid var(--line); border-radius: 10px;
-    background: var(--panel-solid); box-shadow: var(--panel-shadow);
-  }
-  #tree-menu > .panel {
-    position: static; margin: 0; inset: auto; transform: none;
-    background: none; backdrop-filter: none; border: 0; border-radius: 0; box-shadow: none;
-  }
-  #tree-menu #toolbar { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 0; align-items: stretch; }
-  #toolbar .btn { text-align: left; letter-spacing: .03em; }
-  #toolbar #btn-share, #toolbar #btn-unplaced, #toolbar .name-control, #toolbar .readout { grid-column: 1 / -1; }
-  #toolbar #btn-unplaced { white-space: normal; }
-  #toolbar .name-control { justify-content: space-between; }
-  #toolbar .readout { order: 1; font-size: 10px; padding: 5px 10px; }
-  #toolbar .sep { display: none; }
-  #tree-menu #zoombar { order: 3; align-self: flex-start; padding: 1px 4px; }
-  #tree-menu #hint { border-top: 1px solid var(--line); margin-top: 4px; padding: 8px; text-align: left; }
-  #gens-list { position: static; transform: none; max-height: 120px; margin: 4px 0; }
-  .gens-wrap:has(#gens-list:not([hidden])) { vertical-align: top; }
-}
-
 /* ---- phones ------------------------------------------------------------ */
-/* Keep the generation buttons aligned with their columns below the toolbar. */
 
-@media (max-width: 760px) {
-  #stage { --toolbar-height: 36px; }
-  #strip { top: var(--toolbar-height); }
-  #menu-toggle { display: none; }
-  .mouse-only, .wide-only { display: none; }
-  /* Its picker has been moved into the bar; the rest of the legend is about a
-     mouse nobody is holding. */
-  #hint { display: none; }
-
-  #toolbar {
-    box-sizing: border-box; height: var(--toolbar-height);
-    top: 0; left: 0; right: 0; z-index: 5;
-    display: flex; align-items: center; gap: 4px;
-    padding: 3px 8px;
-    border-width: 0 0 1px 0;
-    border-radius: 0;
+@media (max-width: 760px), (pointer: coarse) and (max-height: 600px) {
+  :root { --control-height: 48px; --ruler-height: 38px; }
+  .tick { top: 2px; height: calc(100% - 4px); min-width: 44px; font-size: 13px; }
+  #menu-toggle {
+    margin: 2px max(4px, env(safe-area-inset-right)) 2px 2px; padding-inline: 8px; font-size: 14px;
   }
-  #btn-branches { flex: none; gap: 5px; border-right: 1px solid var(--line); border-radius: 0; }
-  #btn-branches .branch-symbol, #branch-selection { display: none; }
-  #btn-branches.filtered #branch-selection { display: inline; }
-  #branch-panel {
-    position: absolute; top: 100%; left: 4px; width: min(350px, calc(100vw - 8px)); box-sizing: border-box;
-    max-height: calc(100dvh - 48px); overflow: auto; overscroll-behavior: contain; touch-action: pan-y;
-    padding: 6px; border: 1px solid var(--line); border-radius: 0 0 9px 9px;
-    background: var(--panel-solid); box-shadow: var(--panel-shadow); font-size: 13px;
+  #tree-menu {
+    inset: auto 0 0; margin-inline: auto; width: 100%; max-width: 540px;
+    max-height: calc(100dvh - max(44px, env(safe-area-inset-top)));
+    border-bottom: 0; border-radius: 18px 18px 0 0; font-size: 16px;
   }
-  #branch-options { max-height: none; overflow: visible; }
-  .branch-head { position: sticky; z-index: 1; top: -6px; background: var(--panel-solid); }
-  .branch-row { grid-template-columns: 26px minmax(0, 1fr) auto; min-height: 38px; }
-  .branch-only { padding: 9px 6px; }
-  .bar-scroll {
-    display: flex; align-items: center; gap: 1px;
-    flex: 1 1 auto; min-width: 0;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    touch-action: pan-x;
+  #tree-menu::backdrop { background: rgb(12 13 15 / 40%); }
+  .menu-head, .menu-body {
+    padding-left: max(14px, env(safe-area-inset-left)); padding-right: max(14px, env(safe-area-inset-right));
   }
-  .bar-scroll > * { flex: none; }
-  .name-control { padding: 2px 7px; font-size: 10px; }
-  .bar-scroll::-webkit-scrollbar { display: none; }
+  .menu-body { padding-bottom: env(safe-area-inset-bottom); }
+  .btn, .select-wrap select { font-size: 16px; }
+  #zoom, #share-fallback input { font-size: 16px; }
+  #btn-branches { min-height: var(--control-height); }
+  #branch-panel { --check-area: 44px; --check-size: 21px; }
+  #btn-branches .disclosure-mark { width: 12px; height: 12px; }
+  #context-key { max-width: calc(100% - 40px); }
 
-  .btn { padding: 6px 7px; font-size: 9.5px; letter-spacing: 0.04em; }
-  #toolbar .sep { display: none; }
-  #toolbar .readout { display: none; }
-
-  /* The picker sits outside the scroller, so its list is not clipped by it. */
-  #toolbar #gens-ctl {
-    flex: none;
-    display: inline-flex; align-items: center; gap: 4px;
-    padding: 6px 2px 6px 0;
-    font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.04em;
-    color: var(--panel-text); white-space: nowrap;
-  }
-
-  /* The icon shows the theme the button switches to, same as the label did. */
-  .icon-moon { display: inline-block; }
-  :root[data-theme="dark"] .icon-moon { display: none; }
-  :root[data-theme="dark"] .icon-sun { display: inline-block; }
-
-  #zoombar { bottom: 12px; right: 12px; }
-  #context-key { top: auto; right: auto; bottom: 12px; left: 7px; max-width: calc(100% - 145px); }
-
-  /* A blurred backdrop is re-read and re-blurred every frame the tree moves
-     under it, and here the panel is a bar across the whole width. The solid
-     colour is what the blur was settling to anyway, so nothing looks
-     different — only the tree behind the bar stops being frosted. */
-  .panel {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-    background: var(--panel-solid);
-  }
-
-  /* A thousand wires, and on a screen this size the difference between
-     precise and quick curves is not visible. */
+  .panel { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--panel-solid); }
   #wires path { shape-rendering: optimizeSpeed; }
-
-  /* The wash exists to sit brightest under the generation numerals and fade
-     away below them — and the numerals are hidden here, so all that is left of
-     it is a gradient as tall as the tree, re-painted a slice at a time as the
-     screen moves across it. Flat colour says the same thing on a phone. */
   #band-rects rect { fill: var(--band-b); }
 }

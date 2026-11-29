@@ -7,24 +7,23 @@
 // what is genuinely its own. Colour is not: it goes out as classes, and
 // treestyle.css turns them into paint.
 
-import * as eng from './treeengine.js?v=generation-step-2';
-import { BranchPicker } from './branchpicker.js?v=generation-folds-1';
-import { indexViewKeys, readView, restoreCamera, restoreCards, viewURL } from './viewlink.js?v=generation-folds-1';
+import * as eng from './treeengine.js?v=branch-list-2';
+import { BranchPicker } from './branchpicker.js?v=branch-list-2';
+import { indexViewKeys, readView, restoreCamera, restoreCards, viewURL } from './viewlink.js?v=branch-list-2';
 
 const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII',
   'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX', 'XXI', 'XXII', 'XXIII', 'XXIV'];
 
 // Shift-click uses the largest step available in the picker.
 const MAX_GENS = 20;
-const BRANCH_PREVIEW_LIMIT = 300;
 const UNDO_LIMIT = 100;
-const ZOOM_LEVELS = [0.03, 0.05, 0.1, 0.15, 0.25, 0.33, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+const ZOOM_LEVELS = [0.01, 0.02, 0.03, 0.05, 0.1, 0.15, 0.25, 0.33, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
 const generations = (n) => {
   const ten = n % 10, hundred = n % 100;
-  if (ten === 1 && hundred !== 11) return 'КОЛЕНО';
-  if (ten >= 2 && ten <= 4 && (hundred < 12 || hundred > 14)) return 'КОЛЕНА';
-  return 'КОЛЕН';
+  if (ten === 1 && hundred !== 11) return 'колено';
+  if (ten >= 2 && ten <= 4 && (hundred < 12 || hundred > 14)) return 'колена';
+  return 'колен';
 };
 
 // Long enough that reading down a column of names never sets it off, short
@@ -72,19 +71,16 @@ class Observatory {
       this.zoomSelect.add(new Option(Math.round(scale * 100) + '%', String(scale)));
     }
     this.themeBtn = document.getElementById('btn-theme');
-    this.toolbar = document.getElementById('toolbar');
     this.menu = document.getElementById('tree-menu');
     this.menuToggle = document.getElementById('menu-toggle');
     this.undoButton = document.getElementById('btn-undo');
     this.undoViews = [];
     this.undoKeys = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? '⌘Z' : 'Ctrl+Z';
     this.undoButton.title = 'Отменить последнее действие (' + this.undoKeys + ')';
-    this.unplacedButton = document.getElementById('btn-unplaced');
     this.nameMode = document.getElementById('name-mode');
-    this.showUnplaced = false;
-    this.hintPanel = document.getElementById('hint');
-    this.gensCtl = document.getElementById('gens-ctl');
-    this.narrow = window.matchMedia('(max-width: 760px)');
+    // Earlier shared views can still request the old documentary-gaps filter.
+    this.showUnplaced = true;
+    this.narrow = window.matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 600px)');
     this.tip = document.getElementById('tip');
     this.shownN = document.getElementById('shown-n');
     this.shownAll = document.getElementById('shown-all');
@@ -119,18 +115,14 @@ class Observatory {
     // everything that needs an element by id reads instead of searching for it.
     this.painted = new Map();
     this.gens = 2;
-    this.gensBtn = document.getElementById('gens');
-    this.gensVal = document.getElementById('gens-val');
-    this.gensList = document.getElementById('gens-list');
-    this.gensWrap = document.querySelector('.gens-wrap');
-    this.gensWord = document.getElementById('gens-word');
+    this.gensSelect = document.getElementById('gens');
     this.themeName = 'light';
   }
 
   async start() {
     this.root = await eng.loadTree('tree.json?v=generation-folds-1');
     indexViewKeys(this.root);
-    this.branchPicker = new BranchPicker(this.root.branches, (id, solo) => this.applyBranchFilter(id, solo));
+    this.branchPicker = new BranchPicker(this.root.branches, (branches, solo) => this.applyBranchFilter(branches, solo));
     // A direct link must also be able to open a person or an entire line
     // whose connection to the main tree is unknown.
     const params = new URL(window.location.href).searchParams;
@@ -139,13 +131,9 @@ class Observatory {
       ? Array.from(this.root.byId.values()).filter(n => n.change)[position - 1]
       : null;
     const branch = this.branchPicker.groups.get(params.get('branch'));
-    if (target) this.showUnplaced = target.uncertainDepth;
-    else if (branch) {
-      const {all, placed} = this.root.branchCounts;
-      this.showUnplaced = branch.ids.some(id => all.has(id)) && !branch.ids.some(id => placed.has(id));
-    }
+    if (target) this.branchPicker.selected.add(target.branch);
     this.filterBranches();
-    eng.expandDepth(this.root, 7);
+    eng.expandDepth(this.root, 2);
     // The main dynastic line stays lit at all times: Рюрик → … → Иван IV Грозный.
     const ivan = eng.findByName(this.root, 'Иван IV Грозный');
     this.mainLine = new Set(ivan ? eng.lineage(ivan) : []);
@@ -172,7 +160,6 @@ class Observatory {
     } catch (e) {}
     this.opts.nameMode = this.nameMode.value;
     this.applyTheme();
-    this.placeGens();
     this.bind();
     const view = readView(location.hash, this.root.branches);
     if (view) this.openView(view);
@@ -194,61 +181,41 @@ class Observatory {
   }
 
   filterBranches() {
-    const counts = eng.setTreeFilter(this.root, this.branchPicker.selected, this.showUnplaced);
-    this.branchPicker.update(counts, this.root.matchTotal);
-    this.unplacedButton.textContent = (this.showUnplaced ? 'Скрыть' : 'Показать') + ' ветви с неустановленным предком';
+    eng.setTreeFilter(this.root, this.branchPicker.selected, this.showUnplaced);
+    this.branchPicker.update(this.root.branchCounts.all, this.root.matchTotal);
   }
 
-  applyBranchFilter(focusId, solo = false) {
+  applyBranchFilter(branches, solo = false) {
+    if (branches) this.showUnplaced = true;
     this.filterBranches();
-    if (solo) {
-      eng.expandBranchView(this.root, BRANCH_PREVIEW_LIMIT);
-      this.setMenu(false);
-      this.relayout(null, () => this.fit());
-      return;
-    }
-    const founder = focusId && Array.from(this.root.byId.values()).find(n =>
-      n.name && n.included && !n.context && n.branch === focusId);
-    if (!founder) { this.relayoutAroundView(); return; }
-
-    // Keep a manual hide even when its branch is chosen on an empty tree.
-    // The parent of the first hidden person is where the reader can reopen it.
-    let focus = founder;
-    for (let n = founder; n?.included; n = n.parent) {
-      if (n.hidden && n.parent?.included) focus = n.parent;
-      if (n !== founder && !n.context) n.open = true;
-    }
-    eng.expandDepth(founder, 2, false);
-    this.relayout(null, () => {
-      const node = this.shown.get(focus.id);
-      const {w, h} = this.viewport();
-      const left = this.menu.classList.contains('menu-open') ? this.menu.getBoundingClientRect().right : 0;
-      const room = w - left - 2 * EDGE;
-      this.cam.s = Math.min(Math.max(this.cam.s, 0.9), room / node.w);
-      this.cam.x = left + EDGE + (room - node.w * this.cam.s) * .2 - node.x * this.cam.s;
-      this.cam.y = h / 2 - node.y * this.cam.s;
-      this.applyCam();
-    });
+    if (!branches) { this.relayoutAroundView(); return; }
+    eng.expandBranches(this.root, branches);
+    if (solo) this.setMenu(false);
+    this.relayout(null, () => this.fit());
   }
 
   setMenu(open) {
-    this.menu.classList.toggle('menu-open', open);
+    if (open === this.menu.open) return;
     this.menuToggle.setAttribute('aria-expanded', String(open));
-    if (!open) {
-      if (this.gensOpen) this.closeGens();
+    if (open) {
+      this.hideTip();
+      if (this.narrow.matches) this.menu.showModal();
+      else this.menu.show();
+      this.menu.querySelector('.menu-body').scrollTop = 0;
+    } else {
+      this.menu.close();
       this.branchPicker.setOpen(false);
+      this.menuToggle.focus({preventScroll: true});
     }
   }
 
   openView(view) {
     this.setMenu(false);
     this.hideTip();
-    const picker = this.branchPicker;
-    picker.selected = view.selected;
-    for (const group of picker.groups.values()) {
-      if (!group.fold.hidden) picker.disclose(group, view.groups.has(group.id));
-    }
     this.showUnplaced = view.showUnplaced;
+    // Lines with no placed members were disabled in a gaps=0 view.
+    this.branchPicker.selected = this.showUnplaced ? view.selected :
+      new Set([...view.selected].filter(id => this.root.branchCounts.placed.has(id)));
     this.filterBranches();
     restoreCards(this.root, view);
     this.nameMode.value = Array.from(this.nameMode.options).some(o => o.value === view.nameMode) ? view.nameMode : 'full';
@@ -264,10 +231,8 @@ class Observatory {
   }
 
   currentViewURL() {
-    const picker = this.branchPicker;
-    const groups = Array.from(picker.groups.values()).filter(g => !g.fold.hidden && !g.children.hidden);
     return viewURL(location.href, this.root, {
-      selected: picker.selected, groups: groups.map(g => g.id), showUnplaced: this.showUnplaced,
+      selected: this.branchPicker.selected, showUnplaced: this.showUnplaced,
       nameMode: this.nameMode.value, theme: this.themeName, gens: this.gens,
     }, this.state.nodes, this.cam, this.viewport());
   }
@@ -346,6 +311,7 @@ class Observatory {
     const href = this.updateViewURL();
     try {
       await navigator.clipboard.writeText(href);
+      if (this.narrow.matches) this.setMenu(false);
       this.showNotice('Ссылка на этот вид скопирована', 2800);
     } catch {
       const field = document.getElementById('share-url');
@@ -520,7 +486,7 @@ class Observatory {
     this.shownAll.textContent = this.root.matchTotal;
     document.getElementById('shown-context').textContent = context ? ' · предков ' + context : '';
     document.getElementById('context-key').hidden = !s.links.some(l => l.context);
-    document.getElementById('btn-expand').textContent = this.branchPicker.all.checked ? 'РАСКРЫТЬ ВСЁ' : 'РАСКРЫТЬ ВЫБРАННОЕ';
+    document.getElementById('btn-expand').textContent = this.branchPicker.all.checked ? 'Раскрыть всё' : 'Раскрыть выбранное';
     document.getElementById('empty-tree').hidden = this.root.matchTotal > 0;
   }
 
@@ -768,31 +734,32 @@ class Observatory {
     // The margin the fit leaves around the tree is a fixed frame on a desktop
     // window and a share of the window on a phone, where 200px of padding
     // would leave almost nothing to fit into.
-    const top = this.ruler.parentElement.getBoundingClientRect().bottom;
-    const room = Math.max(1, r.h - top - (this.narrow.matches ? 44 : 0));
+    const track = this.ruler.parentElement.getBoundingClientRect();
+    const top = track.bottom;
+    const room = Math.max(1, r.h - top);
     const padW = Math.min(200, r.w * 0.18), padH = Math.min(160, room * 0.18);
-    const s = Math.max(ZOOM_LEVELS[0], Math.min(1.15, (r.w - padW) / w, (room - padH) / h));
+    const usableWidth = Math.min(r.w - padW, track.width - 2 * EDGE);
+    const s = Math.max(ZOOM_LEVELS[0], Math.min(1.15, usableWidth / w, (room - padH) / h));
     this.cam.s = s;
-    this.cam.x = (r.w - w * s) / 2;
+    this.cam.x = Math.min((r.w - w * s) / 2, track.width - EDGE - w * s);
     this.cam.y = top + (room - h * s) / 2;
     this.applyCam();
   }
 
-  // What the page opens on. A desktop window can hold the whole tree at a size
-  // the names still read at, so it gets the fit. A phone cannot: fitting six
-  // generations into 375 points leaves the names as grey smudges. So the phone
-  // opens at full size instead — Рюрик against the left edge, and as much of
-  // what grows from him as the screen holds. Everything else is one swipe away,
-  // and УМЕСТИТЬ is still there for the whole picture.
+  // Keep names at reading size on phones and fit the opening tree on desktop.
   openingView() {
     if (!this.narrow.matches) { this.fit(); return; }
     const r = this.viewport();
     const h = this.state.height || 1;
     this.cam.s = 1;
     this.cam.x = EDGE;
+    const track = this.ruler.parentElement.getBoundingClientRect();
+    if (this.state.ticks.length === 2) {
+      this.cam.x = Math.max(8, Math.min(EDGE, track.width - EDGE - this.state.ticks[1].x));
+    }
     // Centred while the opening generations fit; otherwise from the top down.
-    const top = this.ruler.parentElement.getBoundingClientRect().bottom + 8;
-    this.cam.y = top + Math.max(0, (r.h - top - 40 - h) / 2);
+    const top = track.bottom + 8;
+    this.cam.y = top + Math.max(0, (r.h - top - h) / 2);
     this.applyCam();
   }
 
@@ -800,9 +767,9 @@ class Observatory {
   // set — so that what a click just opened is on screen. When the new
   // generations are too wide for that, the clicked one goes to the left edge
   // and the rest runs off to the right, which is the way the tree reads.
-  revealRange(left, right, leftMargin = EDGE) {
-    const minX = leftMargin - left * this.cam.s;
-    const maxX = this.viewport().w - EDGE - right * this.cam.s;
+  revealRange(left, right, width = this.viewport().w) {
+    const minX = EDGE - left * this.cam.s;
+    const maxX = width - EDGE - right * this.cam.s;
     this.cam.x = Math.max(minX, Math.min(this.cam.x, maxX));
   }
 
@@ -813,8 +780,9 @@ class Observatory {
       Math.abs(parent.y - middleY) < Math.abs(nearest.y - middleY) ? parent : nearest);
     eng.expandNextGeneration(parents);
     this.relayout(anchor.id, () => {
-      const previous = this.state.ticks.at(-2);
-      this.revealRange(previous.x, this.state.width, this.menuToggle.offsetWidth + EDGE);
+      const [previous, last] = this.state.ticks.slice(-2);
+      this.revealRange(previous.x, this.state.width);
+      this.revealRange(last.x, last.x, this.ruler.parentElement.clientWidth);
       this.applyCam();
     });
   }
@@ -850,89 +818,18 @@ class Observatory {
   // ---- how many generations a click opens ------------------------------
 
   buildGens(saved) {
-    let html = '';
     for (let i = 1; i <= MAX_GENS; i++) {
-      html += '<li role="option" data-v="' + i + '" aria-selected="false">' +
-        '<svg class="gens-tick" viewBox="0 0 8 8" aria-hidden="true"><path d="M1 4.3 3 6.3 7 1.7"/></svg>' +
-        '<span>' + i + '</span></li>';
+      this.gensSelect.add(new Option(i + ' ' + generations(i), String(i)));
     }
-    this.gensList.innerHTML = html;
-    this.gensItems = [...this.gensList.children];
     this.setGens(saved >= 1 && saved <= MAX_GENS ? saved : this.gens, true);
   }
 
   setGens(n, quiet) {
     this.gens = Math.max(1, Math.min(MAX_GENS, n | 0));
-    this.gensVal.textContent = String(this.gens);
-    this.gensWord.textContent = generations(this.gens);
-    for (const li of this.gensItems) {
-      li.setAttribute('aria-selected', String(+li.dataset.v === this.gens));
-    }
+    this.gensSelect.value = String(this.gens);
     if (quiet) return;
     try { localStorage.setItem('rurik-gens', String(this.gens)); } catch (e) {}
     this.syncViewURL();
-  }
-
-  // On a phone the picker belongs in the one bar across the top; on a wider
-  // screen it belongs in the legend, reading as one phrase with it.
-  placeGens() {
-    const wantBar = this.narrow.matches;
-    if (wantBar === (this.gensCtl.parentElement === this.toolbar)) return;
-    if (wantBar) this.toolbar.insertBefore(this.gensCtl, this.toolbar.firstElementChild);
-    else this.hintPanel.prepend(this.gensCtl);
-  }
-
-  get gensOpen() { return !this.gensList.hidden; }
-
-  openGens() {
-    const list = this.gensList;
-    list.hidden = false;
-    this.gensBtn.setAttribute('aria-expanded', 'true');
-    // The legend sits at the foot of the window on a narrow screen, so the
-    // list has to know which way it has room to fall.
-    const r = this.gensBtn.getBoundingClientRect();
-    const want = Math.min(list.scrollHeight + 12, 238);
-    list.dataset.drop = (window.innerHeight - r.bottom < want && r.top > want) ? 'up' : 'down';
-    this.markGens(this.gens);
-    this.gensItems[this.gens - 1].scrollIntoView({ block: 'nearest' });
-  }
-
-  closeGens() {
-    this.gensList.hidden = true;
-    this.gensBtn.setAttribute('aria-expanded', 'false');
-    this.markGens(0);
-  }
-
-  markGens(v) {
-    for (const li of this.gensItems) li.classList.toggle('active', +li.dataset.v === v);
-    this.gensActive = v;
-  }
-
-  gensKey(e) {
-    const STEP = { ArrowDown: 1, ArrowUp: -1, PageDown: 5, PageUp: -5 };
-    if (e.key === 'Escape' && this.gensOpen) {
-      e.preventDefault(); this.closeGens(); this.gensBtn.focus(); return;
-    }
-    if (!this.gensOpen) {
-      if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        e.preventDefault(); this.openGens();
-      }
-      return;
-    }
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      this.setGens(this.gensActive || this.gens);
-      this.closeGens(); this.gensBtn.focus(); return;
-    }
-    let v = null;
-    if (STEP[e.key] != null) v = (this.gensActive || this.gens) + STEP[e.key];
-    else if (e.key === 'Home') v = 1;
-    else if (e.key === 'End') v = MAX_GENS;
-    if (v == null) return;
-    e.preventDefault();
-    v = Math.max(1, Math.min(MAX_GENS, v));
-    this.markGens(v);
-    this.gensItems[v - 1].scrollIntoView({ block: 'nearest' });
   }
 
   // ---- input -----------------------------------------------------------
@@ -952,15 +849,23 @@ class Observatory {
       if (e.detail === 0) this.ruler.querySelector('[data-depth="' + depth + '"]')?.focus({preventScroll: true});
     });
     this.undoButton.addEventListener('click', () => this.undo());
-    this.menuToggle.addEventListener('click', () => this.setMenu(!this.menu.classList.contains('menu-open')));
-    this.unplacedButton.addEventListener('click', () => {
-      this.showUnplaced = !this.showUnplaced;
-      this.applyBranchFilter();
+    this.menuToggle.addEventListener('click', () => this.setMenu(!this.menu.open));
+    document.getElementById('menu-close').addEventListener('click', () => this.setMenu(false));
+    this.menu.addEventListener('cancel', e => {
+      e.preventDefault();
+      this.setMenu(false);
+    });
+    this.menu.addEventListener('click', e => {
+      // A tap on the modal backdrop targets the dialog itself.
+      if (e.target === this.menu) this.setMenu(false);
+    });
+    const helpButton = document.getElementById('btn-help');
+    const help = document.getElementById('tree-help');
+    helpButton.addEventListener('click', () => {
+      help.hidden = !help.hidden;
+      helpButton.setAttribute('aria-expanded', String(!help.hidden));
     });
     document.getElementById('btn-share').addEventListener('click', () => this.copyView());
-    document.getElementById('branch-options').addEventListener('click', e => {
-      if (e.target.closest('.branch-fold')) this.syncViewURL(false, false);
-    });
     window.addEventListener('hashchange', e => {
       clearTimeout(this.viewTimer);
       this.viewTimer = 0;
@@ -995,20 +900,23 @@ class Observatory {
         return;
       }
       if (e.key !== 'Escape') return;
-      if (this.tipId) this.hideTip();
-      else if (!this.branchPicker.panel.hidden) this.branchPicker.setOpen(false, true);
-      else if (!this.narrow.matches && this.menu.classList.contains('menu-open')) {
-        this.setMenu(false);
-        this.menuToggle.focus();
-      }
+      if (this.menu.open) {
+        e.preventDefault();
+        if (!this.narrow.matches && !this.branchPicker.panel.hidden) this.branchPicker.setOpen(false, true);
+        else this.setMenu(false);
+      } else if (this.tipId) this.hideTip();
     });
+    const fitFromMenu = () => {
+      if (this.narrow.matches) this.setMenu(false);
+      this.fit();
+    };
     document.getElementById('btn-collapse').addEventListener('click', () => {
-      eng.collapseAll(this.root); this.root.open = true; this.relayout(null, () => this.fit());
+      eng.collapseAll(this.root); this.root.open = true; this.relayout(null, fitFromMenu);
     });
     document.getElementById('btn-expand').addEventListener('click', () => {
-      eng.expandAll(this.root); this.relayout(null, () => this.fit());
+      eng.expandAll(this.root); this.relayout(null, fitFromMenu);
     });
-    document.getElementById('btn-fit').addEventListener('click', () => this.fit());
+    document.getElementById('btn-fit').addEventListener('click', fitFromMenu);
     this.themeBtn.addEventListener('click', () => {
       this.setTheme(this.themeName === 'dark' ? 'light' : 'dark');
     });
@@ -1016,49 +924,25 @@ class Observatory {
     this.zoomIn.addEventListener('click', () => this.zoomTo(ZOOM_LEVELS.find(s => s > this.cam.s) ?? this.cam.s));
     this.zoomOut.addEventListener('click', () => this.zoomTo(ZOOM_LEVELS.findLast(s => s < this.cam.s) ?? this.cam.s));
 
-    this.gensBtn.addEventListener('click', () => {
-      if (this.gensOpen) this.closeGens(); else this.openGens();
-    });
-    this.gensList.addEventListener('click', (e) => {
-      const li = e.target.closest('li');
-      if (!li) return;
-      this.setGens(+li.dataset.v);
-      this.closeGens();
-      this.gensBtn.focus();
-    });
-    this.gensList.addEventListener('pointerover', (e) => {
-      const li = e.target.closest('li');
-      if (li) this.markGens(+li.dataset.v);
-    });
-    // The open list scrolls itself; the tree behind it must not zoom.
-    this.gensList.addEventListener('wheel', (e) => e.stopPropagation());
-    // Spinning the wheel over the closed picker steps through the numbers
-    // without opening it. The steps are accumulated so that one flick of a
-    // trackpad moves one number rather than the whole range.
-    this.gensWrap.addEventListener('wheel', (e) => {
-      if (this.gensOpen) return;
+    this.gensSelect.addEventListener('change', () => this.setGens(Number(this.gensSelect.value)));
+    this.gensSelect.addEventListener('wheel', (e) => {
+      if (this.narrow.matches) return;
       e.preventDefault();
-      e.stopPropagation();
       this.gensAcc = (this.gensAcc || 0) + e.deltaY * (e.deltaMode === 1 ? 18 : 1);
       if (Math.abs(this.gensAcc) < 24) return;
       const step = this.gensAcc > 0 ? 1 : -1;
       this.gensAcc = 0;
       this.setGens(this.gens + step);
     }, { passive: false });
-    this.gensWrap.addEventListener('keydown', (e) => this.gensKey(e));
     document.addEventListener('pointerdown', (e) => {
       if (!this.gestureActive) this.finishCameraMove();
       if (e.target.closest('#share-fallback')) return;
-      if (this.gensOpen && !e.target.closest('.gens-wrap')) this.closeGens();
-      if (this.narrow.matches && !this.branchPicker.panel.hidden && !e.target.closest('#branch-panel, #btn-branches')) {
-        this.branchPicker.setOpen(false);
-      }
       if (this.touchTip && !this.tip.contains(e.target)) this.hideTip();
-      if (!this.narrow.matches && this.menu.classList.contains('menu-open') && !e.target.closest('#tree-menu, #menu-toggle')) this.setMenu(false);
+      if (this.menu.open && !this.narrow.matches && !e.target.closest('#tree-menu, #menu-toggle')) this.setMenu(false);
     }, true);
 
     st.addEventListener('wheel', (e) => {
-      if (e.target.closest('#tree-menu, #strip, #tip, #empty-tree')) return;
+      if (e.target.closest('#strip, #tip, #empty-tree')) return;
       e.preventDefault();
       const factor = Math.pow(0.9988, e.deltaY * (e.deltaMode === 1 ? 18 : 1));
       this.zoomTo(this.cam.s * factor, e.clientX, e.clientY, true);
@@ -1067,7 +951,7 @@ class Observatory {
     let drag = null, moved = 0;
     const pts = new Map();
     st.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('#tree-menu, #strip, #tip, #empty-tree')) return;
+      if (e.target.closest('#strip, #tip, #empty-tree')) return;
       this.holdTriggered = false;
       this.lastInput = e.pointerType;
       if (e.button !== 0) return;
@@ -1181,17 +1065,12 @@ class Observatory {
     });
     this.tip.addEventListener('pointerenter', () => clearTimeout(this.tipLeave));
     this.tip.addEventListener('pointerleave', e => { if (hovers(e) && !this.touchTip) this.hideTip(); });
-    // Both, deliberately: the media query is the right signal, but it does not
-    // always deliver on a programmatic resize, and placeGens costs one
-    // comparison when there is nothing to move.
     this.narrow.addEventListener('change', () => {
-      this.closeGens(); this.placeGens();
       this.setMenu(false); this.hideTip();
       this.cullViewport = null; this.sceneMode = null; this.tickScale = null;
       this.applyCam(true, false);
     });
     window.addEventListener('resize', () => {
-      this.placeGens();
       this.cullViewport = null; this.sceneMode = null; this.tickScale = null;
       this.applyCam(true, false);
     });

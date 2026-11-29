@@ -230,20 +230,21 @@ export function expandNextGeneration(parents) {
   }
 }
 
-export function expandBranchView(root, limit) {
-  expandAll(root);
-  const counts = [];
-  walk(root, n => {
-    if (n.name) counts[n.depth] = (counts[n.depth] || 0) + 1;
-  }, 'kids');
-  let shown = 0;
-  for (let depth = 1; depth < counts.length - 1; depth++) {
-    shown += counts[depth] || 0;
-    if (shown > limit) {
-      foldAfterGeneration(root, depth);
-      break;
+// Reveal all members of the newly checked lines, including separate families
+// in the same house. Only open the paths needed to reach those people.
+export function expandBranches(root, branches) {
+  function visit(n) {
+    let hasMemberBelow = false;
+    for (const child of n.kids) {
+      if (visit(child)) hasMemberBelow = true;
     }
+    const member = n.name && !n.context && branches.has(n.branch);
+    if (member || hasMemberBelow) n.hidden = false;
+    if (hasMemberBelow) n.open = true;
+    return member || hasMemberBelow;
   }
+  root.detachedThrough = 0;
+  visit(root);
 }
 
 export function expandDepth(n, gens, restoreHidden = true) {
