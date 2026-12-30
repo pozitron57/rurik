@@ -109,3 +109,25 @@ from the Galician house is disputed. [S. V. Polekhov, *The Heirs of Vytautas*, p
 ## Functions to be implemented:
 
 - List of all princes. Availability to select one or several princes from the list and to highlight it in the tree. Display as few as possible branches showing selected princes.
+
+## Preview and deployment
+
+The tree lives in its own checkout. On lisakov.com, Hexo serves it at
+`/projects/tree/` during local preview. The site’s `scripts/rurik-preview.js`
+reads `~/rurik` by default. Set `RURIK_DIR` to preview another checkout.
+Restart `hexo s` after changing the file list. Edits to the listed files
+are visible on reload.
+
+After editing `source.data` or `branches.json`, run `python3 json_gen.py`.
+Run `./deploy.sh --dry-run` to check the working copy against the server,
+then `./deploy.sh` to publish. Both commands check that `tree.json` matches
+the sources. The script sends only the paths in `publish-files.txt`, including
+`source.data` linked from the review report. It leaves unrelated remote files
+in place.
+
+The main site's `hexo g -d` uses `scripts/protected-rsync.js`. Keep
+`/projects/tree` as the first line of the site's `lisync` file so that
+rsync skips this directory even when deleting obsolete site files.
+
+Save PDF exports, traffic charts and other temporary reports outside the
+checkout. The published review report belongs at `output/open-questions.html`.
